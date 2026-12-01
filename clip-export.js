@@ -119,6 +119,12 @@ const ClipExport = (() => {
       if (id === 63) { seti(0, width); seti(4, height); }
       if (id === 64) { const y0 = d.getInt32(4, true); [0, y0, width * 100, y0, width * 100, y0 + height * 100, 0, y0 + height * 100].forEach((v, k) => seti(k * 4, v)); }
       if (id === 50) set(0, cacheId);                                     // 미리 그려 둔 글자 그림(Offscreen 번호)
+      if (id === 35) set(0, { left: 0, right: 1, center: 2 }[spec.align || 'center']); // 정렬(g.clip 분석). 세로쓰기에서는 위·아래·가운데
+      if (spec.vertical) { // 세로쓰기(g.clip): 33 = 16, 원점이 상자의 오른쪽 위라서 틀과 글자 그림이 왼쪽(-)으로 뻗는다
+        if (id === 33) set(0, 16);
+        if (id === 64) [1 - width, 0, 1, 0, 1, height, 1 - width, height].forEach((v, k) => seti(k * 4, v * 100));
+        if (id === 72) { seti(0, width - 1); seti(4, 0); }
+      }
       if (spec.turn) { // 회전(f.clip 분석): 42번은 회전 전 상자(중심 = 보이는 중심) 그대로, 58 = (180+시계각)×10, 64 = 원점 기준으로 돌린 네 꼭짓점, 72 = 글자 그림 위치
         if (id === 58) set(0, Math.round((180 + spec.turn.deg) * 10));
         if (id === 64) spec.turn.quad.forEach((v, k) => seti(k * 4, Math.round(v * 100)));
@@ -405,18 +411,29 @@ function clipColor(value) {
   return Array.from(g.getImageData(0, 0, 1, 1).data.slice(0, 3));
 }
 /* 가운데 정렬 글자 레이어. 좌표·크기는 결과 캔버스(px) 기준 */
-async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, dpi = 300, rot = 0 }) {
+/* align: 'left' | 'center' | 'right' — cx 는 그 정렬의 기준선(왼쪽 끝·가운데·오른쪽 끝), cy 는 항상 가운데.
+   vertical: lines 가 세로줄(오른쪽부터). 이때 align 은 위·가운데·아래이고 cx·cy 는 글 덩어리의 가운데 */
+async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, dpi = 300, rot = 0, align = 'center', vertical = false }) {
   const css = `${f.weight} ${px}px ${f.css}`;
   await document.fonts.load(css, lines.join('')).catch(() => {});
   const probe = document.createElement('canvas').getContext('2d'); probe.font = css;
-  const list = lines.map(s => s || ' '), pitch = px * 1.2;
-  const width = Math.ceil(Math.max(...list.map(s => probe.measureText(s).width)) + px * 0.3), height = Math.ceil(list.length * pitch);
-  const cache = document.createElement('canvas'); cache.width = width + 1; cache.height = height + 13;
-  const g = cache.getContext('2d'); g.font = css; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = `rgb(${color})`;
-  list.forEach((s, i) => g.fillText(s, width / 2, pitch * (i + 0.5)));
+  const list = lines.map(s => s || ' '), pitch = px * (vertical ? 1.25 : 1.2), longest = Math.max(...list.map(s => [...s].length));
+  const width = vertical ? Math.ceil(px + (list.length - 1) * pitch) + 1 : Math.ceil(Math.max(...list.map(s => probe.measureText(s).width)) + px * 0.3);
+  const height = vertical ? Math.ceil(longest * px) + 1 : Math.ceil(list.length * pitch);
+  const cache = document.createElement('canvas'); cache.width = width + 1; cache.height = height + (vertical ? 1 : 13);
+  const g = cache.getContext('2d'); g.font = css; g.textAlign = vertical ? 'center' : align; g.textBaseline = 'middle'; g.fillStyle = `rgb(${color})`;
+  if (vertical) list.forEach((s, i) => {
+    const chars = [...s], free = height - 1 - chars.length * px, top = align === 'left' ? 0 : align === 'right' ? free : free / 2;
+    chars.forEach((c, j) => g.fillText(c, width - 1 - px / 2 - i * pitch, top + px * (j + 0.5)));
+  });
+  else list.forEach((s, i) => g.fillText(s, align === 'left' ? 0 : align === 'right' ? width : width / 2, pitch * (i + 0.5)));
+  if (!vertical && align !== 'center') { // 기준선에서 상자 가운데로 (돌린 글은 돌린 방향으로)
+    const d = (align === 'left' ? 1 : -1) * width / 2, a = rot * Math.PI / 180;
+    cx += Math.cos(a) * d; cy += Math.sin(a) * d;
+  }
   return {
     type: 'text', name: name + ' · ' + list.join(' ').slice(0, 24), text: list.join('\r\n'), font: f.font,
-    pt: px * 72 / dpi, color, cache, rot,
+    pt: px * 72 / dpi, color, cache, rot, align, vertical,
     box: { left: Math.round(cx - width / 2), top: Math.round(cy - height / 2), width, height }, edge,
   };
 }
@@ -501,20 +518,45 @@ function clipBalloon(o, L, tip) {
   }
   return objects;
 }
+/* 말풍선 하나 → 편집 가능한 물체들 (못 옮기면 objects 가 null) */
+function clipBalloonOf(o) {
+  const L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
+  const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? rotateAbout({ x: o.tail.x * W - x, y: o.tail.y * H - y }, 0, 0, -ovRad(o)) : null; // 회전 전 좌표
+  return { o, L, x, y, tip, objects: o.kind === 'caption' ? null : clipBalloon(o, L, tip) };
+}
+/* 연결 말풍선: 몸통들과 사이를 잇는 다리를 한 말풍선 레이어에 넣으면 클립스튜디오가 겹친 테두리를 합쳐 준다.
+   모양·다리 굵기는 joinedBubbleShape 와 같고, 선과 채움은 첫 말풍선을 따른다 */
+function clipJoinedObjects(parts) {
+  const first = parts[0].o, sw = +first.strokeW || 0;
+  const style = { line: clipColor(sw > 0 ? first.stroke || '#111' : first.fill), fill: clipColor(first.fill), width: sw, dotted: false };
+  const objects = parts.flatMap(p => p.objects.map(b => ({ ...b, ...style })));
+  for (let i = 1; i < parts.length; i++) {
+    const p = parts[i - 1], q = parts[i], dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+    if (len < 1) continue;
+    const half = Math.max(4, Math.min(p.L.rx, p.L.ry, q.L.rx, q.L.ry) * 0.42) / 2, nx = -dy / len * half, ny = dx / len * half;
+    const corners = [{ x: p.x + nx, y: p.y + ny }, { x: q.x + nx, y: q.y + ny }, { x: q.x - nx, y: q.y - ny }, { x: p.x - nx, y: p.y - ny }]; // 클립에서 합쳐지는 것을 확인한 순서(test-join)
+    objects.push({ ...style, segments: straight(corners).map(g => ({ x: g.a.x, y: g.a.y, cx: g.c.x, cy: g.c.y })) });
+  }
+  return objects;
+}
 /* 컷의 말풍선들을 아래 → 위 레이어로. tf: 컷 좌표 → 결과 좌표, size: 결과 캔버스 크기 */
 async function clipOverlayLayers(overlays, tf, size, dpi, label = '', count = { n: 0 }) {
   const layers = [];
   const raster = (name, draw) => layers.push({ type: 'raster', name, make: () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; const g = c.getContext('2d'); g.translate(tf.x, tf.y); g.scale(tf.s, tf.s); draw(g); return c; } });
+  const balloon = (name, objects) => {
+    const px = v => tf.x + v * tf.s, py = v => tf.y + v * tf.s;
+    layers.push({ type: 'balloon', name, objects: objects.map(b => ({ ...b, width: b.width * tf.s, segments: b.segments.map(q => ({ x: px(q.x), y: py(q.y), cx: px(q.cx), cy: py(q.cy) })) })) });
+  };
   for (const batch of bubbleBatches(overlays.filter(ovShown))) {
     const n = ++count.n; // 말풍선 번호는 컷 안에서 이어 붙인다
-    if (batch.length > 1) raster(label + '연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
-    else {
-      const o = batch[0], L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
-      const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? rotateAbout({ x: o.tail.x * W - x, y: o.tail.y * H - y }, 0, 0, -ovRad(o)) : null; // 회전 전 좌표
-      const objects = o.kind === 'caption' ? null : clipBalloon(o, L, tip);
+    if (batch.length > 1) {
+      const parts = batch.map(clipBalloonOf);
+      if (parts.every(p => p.objects)) balloon(label + '연결 말풍선 ' + n, clipJoinedObjects(parts));
+      else raster(label + '연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); }); // 플래시·반투명이 섞이면 그림으로
+    } else {
+      const { o, L, x, y, tip, objects } = clipBalloonOf(batch[0]);
       if (objects) {
-        const px = v => tf.x + v * tf.s, py = v => tf.y + v * tf.s;
-        layers.push({ type: 'balloon', name: label + '말풍선 ' + n, objects: objects.map(b => ({ ...b, width: b.width * tf.s, segments: b.segments.map(q => ({ x: px(q.x), y: py(q.y), cx: px(q.cx), cy: py(q.cy) })) })) });
+        balloon(label + '말풍선 ' + n, objects);
         if (o.kind === 'narration' && (+o.strokeW || 0) > 0) raster(label + '내레이션 안쪽 선 ' + n, g => { // 이중 테두리의 안쪽 선은 그림으로
           g.translate(x, y); g.rotate(ovRad(o)); g.globalAlpha = 0.35; g.strokeStyle = o.stroke || '#111'; g.lineWidth = Math.max(1, o.strokeW * 0.6); g.strokeRect(-L.rx + 9, -L.ry + 9, L.rx * 2 - 18, L.ry * 2 - 18);
         });
@@ -559,6 +601,22 @@ async function exportCutClip(p) {
   return ClipExport.build({ ...size, layers, preview: await clipPreview(await renderCutCanvas(p, { text: true })) });
 }
 
+/* 인쇄 글상자의 줄 나눔과 놓을 자리 (drawTextItem 과 같은 계산) */
+function printTextPlace(it, text, mode, font, px, x, y, w, h) {
+  const align = it.align || 'center';
+  if (mode === 'v') {
+    const perCol = Math.max(1, Math.floor(h / (px * 1.08))), cols = [];
+    text.split('\n').forEach(para => { const ch = [...para]; if (!ch.length) cols.push(' '); for (let i = 0; i < ch.length; i += perCol) cols.push(ch.slice(i, i + perCol).join('')); });
+    const colW = px * 1.35, free = w - colW * cols.length, shift = free > 0 ? (align === 'left' ? 0 : align === 'right' ? free : free / 2) : 0;
+    const bw = px + (cols.length - 1) * px * 1.25, bh = Math.max(...cols.map(c => [...c].length)) * px;
+    return { vertical: true, align, lines: cols, cx: x + w - shift - (colW - px) / 2 - bw / 2, cy: align === 'left' ? y + bh / 2 : align === 'right' ? y + h - bh / 2 : y + h / 2 };
+  }
+  const probe = document.createElement('canvas').getContext('2d'); probe.font = `${font.weight} ${px}px ${font.css}`;
+  const lay = mode === 'rot' ? h : w, lines = wrap(probe, text, Math.max(px, lay - px * 0.4));
+  const along = align === 'left' ? px * 0.2 : align === 'right' ? lay - px * 0.2 : lay / 2; // 글줄 방향의 기준선
+  return mode === 'rot' ? { rot: 90, align, lines, cx: x + w / 2, cy: y + along } : { align, lines, cx: x + along, cy: y + h / 2 };
+}
+
 /* ---- 인쇄 배치 → 페이지마다 .clip 한 개 (exportPrintPsd 와 같은 배치 계산). 테두리 있는 칸은 컷 테두리 폴더가 된다 ---- */
 async function clipPrintPage(job, dpi) {
   const cfg = PR(), k = dpi / 25.4, [tw, th] = job.mm, M = cropMargin(), off = Math.round(M * k), pw = tw * k, ph = th * k;
@@ -575,13 +633,12 @@ async function clipPrintPage(job, dpi) {
     if (type === 'text') {
       const px = Math.max(1, (+it.size || 14) * 0.3528 * k), mode = it.mode || 'h', text = String(it.text || '');
       if (it.bg && +it.bgOp > 0) layers.push(raster('글상자 배경', g => drawTextItem(g, { ...it, text: '' }, rx, ry, rw, rh, k)));
-      if (mode === 'h' && (it.align || 'center') === 'center' && text.trim()) { // 가운데 정렬 가로글만 편집 가능한 글자로
+      if (text.trim()) {
         const base = clipFont({ font: it.font || 'sans', kind: it.bold ? 'caption' : 'text' });
         const font = it.bold ? base : { ...base, weight: 400, font: [base.font[0].replace(/ \S+$/, ' Regular'), base.font[1].replace(/(ExtraBold|Bold)$/, '')] };
         await document.fonts.load(`${font.weight} ${px}px ${font.css}`, text).catch(() => {});
-        const probe = document.createElement('canvas').getContext('2d'); probe.font = `${font.weight} ${px}px ${font.css}`;
-        layers.push(await clipText({ name: '글상자', lines: wrap(probe, text, Math.max(px, rw - px * 0.4)), font, px, color: clipColor(it.color), cx: off + rx + rw / 2, cy: off + ry + rh / 2, dpi }));
-      } else if (text.trim()) layers.push(raster('글상자 글', g => drawTextItem(g, { ...it, bgOp: 0 }, rx, ry, rw, rh, k)));
+        layers.push(await clipText({ name: '글상자', font, px, color: clipColor(it.color), dpi, ...printTextPlace(it, text, mode, font, px, off + rx, off + ry, rw, rh) }));
+      }
       continue;
     }
     const p = type === 'cut' ? cutOf(it) : null;
