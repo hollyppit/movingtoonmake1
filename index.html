@@ -4609,18 +4609,35 @@ function drawGuides(ctx) {
 
 /* 선택한 텍스트의 조절점: 모서리 4개 = 크기(글자+말풍선 함께), 좌우 가운데 = 줄 너비(줄바꿈 위치) */
 const HANDLE_M = 8;
+/* 손잡이는 미리보기가 작아져도 화면에서 같은 크기로 보이게, 화면 1px 이 컷 좌표로 몇인지를 곱한다 */
+const PX = () => W / (cv.getBoundingClientRect().width || W);
+const ROT_ARM = () => 28 * PX();
 function handleList(o) {
   const b = o._box; if (!b) return [];
-  const x0 = b.x - HANDLE_M, y0 = b.y - HANDLE_M, x1 = b.x + b.w + HANDLE_M, y1 = b.y + b.h + HANDLE_M, ym = b.y + b.h / 2;
+  const x0 = b.x - HANDLE_M, y0 = b.y - HANDLE_M, x1 = b.x + b.w + HANDLE_M, y1 = b.y + b.h + HANDLE_M, ym = b.y + b.h / 2, mx = b.x + b.w / 2;
+  const top = rotateAbout({ x: mx, y: y0 - ROT_ARM() }, o.x * W, o.y * H, ovRad(o)), below = top.x < 0 || top.x > W || top.y < 0 || top.y > H; // 화면 밖으로 나가면 아래쪽에
   return [
     { k: 'nw', x: x0, y: y0, c: 'nwse-resize' }, { k: 'ne', x: x1, y: y0, c: 'nesw-resize' },
     { k: 'sw', x: x0, y: y1, c: 'nesw-resize' }, { k: 'se', x: x1, y: y1, c: 'nwse-resize' },
     { k: 'w', x: x0, y: ym, c: 'ew-resize' }, { k: 'e', x: x1, y: ym, c: 'ew-resize' },
-    { k: 'rot', x: b.x + b.w / 2, y: y0 - ROT_ARM, c: 'grab' }, // 위로 뻗은 회전 손잡이
+    { k: 'rot', x: mx, y: below ? y1 + ROT_ARM() : y0 - ROT_ARM(), from: below ? y1 : y0, c: 'grab' },
   ];
 }
-const ROT_ARM = 70;
-function hitHandle(o, pt) { const q = ovUnrotate(o, pt); return handleList(o).find(h => Math.hypot(q.x - h.x, q.y - h.y) < 40) || null; }
+function hitHandle(o, pt) { const q = ovUnrotate(o, pt); return handleList(o).find(h => Math.hypot(q.x - h.x, q.y - h.y) < 11 * PX()) || null; }
+/* 테두리 바로 바깥을 끌면 회전 (클립스튜디오의 변형처럼). 그 자리에 다른 것이 있으면 그것을 고를 수 있게 비켜 준다 */
+const ROTATE_CURSOR = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none'%3E%3Cpath d='M19 12a7 7 0 1 1-2.2-5.1M17 3v4.5h-4.5' stroke='white' stroke-width='4.5'/%3E%3Cpath d='M19 12a7 7 0 1 1-2.2-5.1M17 3v4.5h-4.5' stroke='black' stroke-width='2'/%3E%3C/svg%3E\") 12 12, grab";
+function rotZone(p, pt, lt) {
+  let o = selOverlay(), l = selLayerObj();
+  if (o && (o.lock || !ovShown(o) || !o._box)) o = null;
+  if (l && (l.lock || !l.vis)) l = null;
+  const it = o || l; if (!it) return null;
+  const g = l ? layerGeom(l) : null, cx_ = it.x * W, cy_ = it.y * H, a = (+it.rot || 0) * Math.PI / 180;
+  const q = rotateAbout(pt, cx_, cy_, -a), hx = o ? o._box.w / 2 + HANDLE_M : g.w / 2, hy = o ? o._box.h / 2 + HANDLE_M : g.h / 2;
+  const dx = Math.abs(q.x - cx_), dy = Math.abs(q.y - cy_), far = 34 * PX();
+  if ((dx <= hx && dy <= hy) || dx > hx + far || dy > hy + far) return null;
+  const top = hitStack(p, pt, lt); if (top && top.obj !== it) return null;
+  return { o, l, cX: cx_, cY: cy_ };
+}
 
 /* ---- 편집 화면 그리기 ---- */
 let drawQueued = false;
@@ -4638,10 +4655,11 @@ function drawEditing() {
     cx.save(); cx.setLineDash([12, 8]); cx.strokeStyle = '#7F9FDB'; cx.lineWidth = 3;
     cx.save(); cx.translate(o.x * W, o.y * H); cx.rotate(ovRad(o)); cx.translate(-o.x * W, -o.y * H);
     cx.strokeRect(o._box.x - 8, o._box.y - 8, o._box.w + 16, o._box.h + 16); cx.setLineDash([]);
+    const u = PX();
     handleList(o).forEach(h => {
-      cx.fillStyle = '#fff'; cx.strokeStyle = '#3A64B8'; cx.lineWidth = 3;
-      if (h.k === 'rot') { cx.beginPath(); cx.moveTo(h.x, h.y + ROT_ARM); cx.lineTo(h.x, h.y); cx.stroke(); cx.beginPath(); cx.arc(h.x, h.y, 17, 0, Math.PI * 2); cx.fill(); cx.stroke(); return; }
-      const m = h.k.length === 1 ? [14, 30] : [26, 26]; cx.fillRect(h.x - m[0] / 2, h.y - m[1] / 2, m[0], m[1]); cx.strokeRect(h.x - m[0] / 2, h.y - m[1] / 2, m[0], m[1]);
+      cx.fillStyle = '#fff'; cx.strokeStyle = '#3A64B8'; cx.lineWidth = 1.5 * u;
+      if (h.k === 'rot') { cx.beginPath(); cx.moveTo(h.x, h.from); cx.lineTo(h.x, h.y); cx.stroke(); cx.beginPath(); cx.arc(h.x, h.y, 6.5 * u, 0, Math.PI * 2); cx.fill(); cx.stroke(); return; }
+      const m = h.k.length === 1 ? [6 * u, 13 * u] : [10 * u, 10 * u]; cx.fillRect(h.x - m[0] / 2, h.y - m[1] / 2, m[0], m[1]); cx.strokeRect(h.x - m[0] / 2, h.y - m[1] / 2, m[0], m[1]);
     });
     cx.restore();
     if (o._tip) { cx.fillStyle = '#7F9FDB'; cx.beginPath(); cx.arc(o._tip.x, o._tip.y, 17, 0, Math.PI * 2); cx.fill(); cx.strokeStyle = '#14100A'; cx.lineWidth = 3; cx.stroke(); }
@@ -4654,6 +4672,8 @@ function drawEditing() {
     if (['rect', 'rrect', 'narration'].includes($('#toolKind').value)) cx.rect(r.x, r.y, r.w, r.h); else cx.ellipse(r.x + r.w / 2, r.y + r.h / 2, Math.max(1, r.w / 2), Math.max(1, r.h / 2), 0, 0, Math.PI * 2);
     cx.stroke(); cx.restore();
   }
+  drawDragLabel(cx);
+  syncXform();
   if ($('#guides').checked) drawGuides(cx);
   $('#tc').textContent = `컷 ${P.panels.indexOf(p) + 1} · ${lt.toFixed(1)} / ${panelDur(p).toFixed(1)}s`;
   $('#scrub').value = Math.round(lt / panelDur(p) * 1000);
@@ -5793,15 +5813,21 @@ function inkAt(l, g, lx, ly) {
   x.clearRect(0, 0, n, n); x.drawImage(img, u - n / 2, v - n / 2, n, n, 0, 0, n, n);
   return x.getImageData(0, 0, n, n).data.some((a, i) => i % 4 === 3 && a > 20);
 }
-function layerRotHandle(l) { const g = layerGeom(l), d = g.h / 2 + 70; return { k: 'rot', x: g.cx + Math.sin(g.a) * d, y: g.cy - Math.cos(g.a) * d }; }
-function hitLayerHandle(l, pt) { return [...layerCorners(l), layerRotHandle(l)].find(h => Math.hypot(pt.x - h.x, pt.y - h.y) < 44) || null; }
+function layerRotHandle(l) { // 위쪽 → 화면 밖이면 아래쪽 → 그것도 밖이면(화면 전체 크기) 위쪽 안
+  const g = layerGeom(l), arm = ROT_ARM(), at = d => ({ k: 'rot', x: g.cx + Math.sin(g.a) * d, y: g.cy - Math.cos(g.a) * d });
+  const inside = q => q.x >= 0 && q.x <= W && q.y >= 0 && q.y <= H;
+  for (const [d, from] of [[g.h / 2 + arm, g.h / 2], [-g.h / 2 - arm, -g.h / 2]]) { const q = at(d); if (inside(q)) return { ...q, from: at(from) }; }
+  return { ...at(g.h / 2 - arm), from: at(g.h / 2) };
+}
+function hitLayerHandle(l, pt) { return [...layerCorners(l), layerRotHandle(l)].find(h => Math.hypot(pt.x - h.x, pt.y - h.y) < 12 * PX()) || null; }
 function drawLayerSelection(ctx, l) {
   const cs = layerCorners(l); if (cs.length < 4) return;
-  ctx.save(); ctx.setLineDash([12, 8]); ctx.strokeStyle = '#2F7F6B'; ctx.lineWidth = 3;
+  const u = PX(), m = 10 * u;
+  ctx.save(); ctx.setLineDash([6 * u, 4 * u]); ctx.strokeStyle = '#2F7F6B'; ctx.lineWidth = 1.5 * u;
   ctx.beginPath(); cs.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
-  cs.forEach(c => { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2F7F6B'; ctx.lineWidth = 3; ctx.fillRect(c.x - 13, c.y - 13, 26, 26); ctx.strokeRect(c.x - 13, c.y - 13, 26, 26); });
-  const top = { x: (cs[0].x + cs[1].x) / 2, y: (cs[0].y + cs[1].y) / 2 }, rh = layerRotHandle(l); // 회전 손잡이
-  ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(rh.x, rh.y); ctx.stroke(); ctx.beginPath(); ctx.arc(rh.x, rh.y, 17, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.stroke();
+  cs.forEach(c => { ctx.fillStyle = '#fff'; ctx.fillRect(c.x - m / 2, c.y - m / 2, m, m); ctx.strokeRect(c.x - m / 2, c.y - m / 2, m, m); });
+  const rh = layerRotHandle(l); // 회전 손잡이
+  ctx.beginPath(); ctx.moveTo(rh.from.x, rh.from.y); ctx.lineTo(rh.x, rh.y); ctx.stroke(); ctx.beginPath(); ctx.arc(rh.x, rh.y, 6.5 * u, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.stroke();
   ctx.restore();
 }
 
@@ -8838,16 +8864,16 @@ function baseRect(p) {
 }
 /* 조절점: 이미지가 화면보다 커도 잡을 수 있게, 화면 안에 보이는 부분의 네 모서리에 둔다 */
 function baseHandles(r) {
-  const m = 28, x1 = Math.max(r.x, m), y1 = Math.max(r.y, m), x2 = Math.min(r.x + r.w, W - m), y2 = Math.min(r.y + r.h, H - m);
+  const m = 12 * PX(), x1 = Math.max(r.x, m), y1 = Math.max(r.y, m), x2 = Math.min(r.x + r.w, W - m), y2 = Math.min(r.y + r.h, H - m);
   if (x2 <= x1 || y2 <= y1) return [];
   return [{ k: 'nw', x: x1, y: y1 }, { k: 'ne', x: x2, y: y1 }, { k: 'se', x: x2, y: y2 }, { k: 'sw', x: x1, y: y2 }];
 }
-const hitBaseHandle = (p, pt) => { const r = baseRect(p); return r ? baseHandles(r).find(h => Math.hypot(pt.x - h.x, pt.y - h.y) < 44) || null : null; };
+const hitBaseHandle = (p, pt) => { const r = baseRect(p); return r ? baseHandles(r).find(h => Math.hypot(pt.x - h.x, pt.y - h.y) < 14 * PX()) || null : null; };
 const inBase = (p, pt) => { const r = baseRect(p); return !!r && pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h; };
 function drawBaseSelection(ctx, p) {
   const r = baseRect(p); if (!r) return;
   ctx.save(); ctx.setLineDash([14, 9]); ctx.strokeStyle = '#7F9FDB'; ctx.lineWidth = 4; ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
-  baseHandles(r).forEach(h => { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#3A64B8'; ctx.lineWidth = 3; ctx.fillRect(h.x - 15, h.y - 15, 30, 30); ctx.strokeRect(h.x - 15, h.y - 15, 30, 30); });
+  const u = PX(), s = 11 * u; baseHandles(r).forEach(h => { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#3A64B8'; ctx.lineWidth = 1.5 * u; ctx.fillRect(h.x - s / 2, h.y - s / 2, s, s); ctx.strokeRect(h.x - s / 2, h.y - s / 2, s, s); });
   ctx.restore();
 }
 /* 크기를 바꿔도 이미지 중심은 제자리에 두도록 이동값을 보정한다 */
@@ -8917,10 +8943,15 @@ function selectItem(item, pt) { // 선택하고 이어서 끌 수 있게
 cv.addEventListener('pointerdown', e => {
   if (player.playing || e.button > 0) return;
   closeInlineEdit();
+  if ($('#dlgXform').contains(document.activeElement)) document.activeElement.blur(); // 끌어서 바꾼 값이 숫자 창에 바로 보이게
   const p = selPanel(), pt = toCanvas(e), lt = clamp(scrubT, 0, panelDur(p) - 0.001), grab = () => { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 포인터 캡처 불가여도 계속 */ } e.preventDefault(); requestDraw(); };
   if (e.ctrlKey || e.metaKey) { // 어느 도구에서든: 그 자리의 맨 앞 것을 고른다
     const top = hitStack(p, pt, lt);
-    if (top) { if (selBase) setBase(false, true); selectItem(top, pt); grab(); } else e.preventDefault();
+    if (top) { if (selBase) setBase(false, true); selectItem(top, pt); grab(); }
+    else if (inBase(p, pt)) { // 말풍선·레이어가 없는 곳은 컷 그림을 끌어 옮긴다
+      selOv = null; selLayer = null; setBase(true, true);
+      drag = { mode: 'bmove', x0: pt.x, y0: pt.y, ix0: +p.ix || 0, iy0: +p.iy || 0 }; grab();
+    } else e.preventDefault();
     return;
   }
   if (isPaint()) { paintDown(e, p, pt); return; }
@@ -8938,9 +8969,14 @@ cv.addEventListener('pointerdown', e => {
   const hh = o && !o._editing ? hitHandle(o, pt) : null;
   const lh = lo ? hitLayerHandle(lo, pt) : null;
   const bh = baseSel() ? hitBaseHandle(p, pt) : null;
+  const rz = !hh && !lh && !bh ? rotZone(p, pt, lt) : null;
   if (o && o._tip && Math.hypot(pt.x - o._tip.x, pt.y - o._tip.y) < 46) drag = { o, mode: 'tail' };
   else if (hh && hh.k === 'rot') drag = { o, mode: 'rotate', cX: o.x * W, cY: o.y * H, a0: Math.atan2(pt.y - o.y * H, pt.x - o.x * W), r0: +o.rot || 0 };
   else if (lh && lh.k === 'rot') drag = { l: lo, mode: 'rotate', cX: lo.x * W, cY: lo.y * H, a0: Math.atan2(pt.y - lo.y * H, pt.x - lo.x * W), r0: +lo.rot || 0 };
+  else if (rz) {
+    const it = rz.o || rz.l;
+    drag = { o: rz.o || undefined, l: rz.l || undefined, mode: 'rotate', cX: rz.cX, cY: rz.cY, a0: Math.atan2(pt.y - rz.cY, pt.x - rz.cX), r0: +it.rot || 0 };
+  }
   else if (hh) {
     const cX = o.x * W, cY = o.y * H;
     drag = hh.k.length === 2
@@ -8962,7 +8998,7 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   if (!drag) return;
-  const pt = toCanvas(e), o = drag.o;
+  const pt = toCanvas(e), o = drag.o; drag.pt = pt;
   if (drag.mode === 'draft') { drag.x1 = pt.x; drag.y1 = pt.y; }
   else if (drag.mode === 'rotate') { // Shift: 15도씩
     let deg = drag.r0 + (Math.atan2(pt.y - drag.cY, pt.x - drag.cX) - drag.a0) * 180 / Math.PI;
@@ -8984,13 +9020,15 @@ cv.addEventListener('pointermove', e => {
   }
   requestDraw();
 });
-const endDrag = () => { if (drag) { const d = drag, m = d.mode; drag = null; if (m === 'draft') { const r = draftRect(d); placeOverlay(selPanel(), $('#toolKind').value, r.w > 40 && r.h > 20 ? r : { x: d.x0, y: d.y0, w: 0, h: 0 }); return; } save(); if (m === 'rotate' && (tab === 'text' || tab === 'layer')) renderInspector();if ((m === 'resize' || m === 'width') && tab === 'text') renderInspector(); if ((m === 'lresize' || m === 'lmove') && tab === 'layer') renderInspector(); if ((m === 'bmove' || m === 'bresize') && tab === 'fix') renderInspector(); } };
+const endDrag = () => { if (drag) { const d = drag, m = d.mode; drag = null; if (m === 'draft') { const r = draftRect(d); placeOverlay(selPanel(), $('#toolKind').value, r.w > 40 && r.h > 20 ? r : { x: d.x0, y: d.y0, w: 0, h: 0 }); return; } save(); if (stageTool !== 'select' && m === 'bmove') setBase(false, true); requestDraw(); if (m === 'rotate' && (tab === 'text' || tab === 'layer')) renderInspector();if ((m === 'resize' || m === 'width') && tab === 'text') renderInspector(); if ((m === 'lresize' || m === 'lmove') && tab === 'layer') renderInspector(); if ((m === 'bmove' || m === 'bresize') && tab === 'fix') renderInspector(); } };
 cv.addEventListener('pointermove', e => { // 조절점 위에서는 커서 모양을 바꾼다
   if (drag || player.playing) return;
   if (stageTool !== 'select' && !e.ctrlKey && !e.metaKey) { cv.style.cursor = stageTool === 'text' ? 'text' : isPaint() ? 'none' : 'crosshair'; return; }
   const pt = toCanvas(e), o = selOverlay(), lo = selLayerObj(), h = o && !o._editing ? hitHandle(o, pt) : null;
   const lh0 = lo ? hitLayerHandle(lo, pt) : null; if (!h && lh0 && lh0.k === 'rot') { cv.style.cursor = 'grab'; return; }
-  const p0 = selPanel(), bh0 = baseSel() ? hitBaseHandle(p0, pt) : null;
+  const p0 = selPanel(), bh0 = baseSel() ? hitBaseHandle(p0, pt) : null, lt0 = clamp(scrubT, 0, panelDur(p0) - 0.001);
+  if ((e.ctrlKey || e.metaKey) && !hitStack(p0, pt, lt0) && inBase(p0, pt)) { cv.style.cursor = 'move'; return; }
+  if (!h && !lh0 && !bh0 && !(e.ctrlKey || e.metaKey) && rotZone(p0, pt, lt0)) { cv.style.cursor = ROTATE_CURSOR; return; }
   cv.style.cursor = h ? h.c : (lo && hitLayerHandle(lo, pt)) ? 'nwse-resize' : bh0 ? (bh0.k === 'nw' || bh0.k === 'se' ? 'nwse-resize' : 'nesw-resize') : hitStack(p0, pt, clamp(scrubT, 0, panelDur(p0) - 0.001)) ? 'move' : (baseSel() && inBase(p0, pt)) ? 'move' : '';
 });
 cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
@@ -9002,6 +9040,17 @@ function setBase(on, quiet) {
 $('#imgEdit').onclick = () => setBase(!selBase);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && selBase && !document.querySelector('dialog[open]') && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) setBase(false, true); });
 cv.addEventListener('wheel', e => {
+  const it = $('#dlgXform').open && !player.playing ? selOverlay() || selLayerObj() : null;
+  if (it && !it.lock) {
+    e.preventDefault(); const d = e.deltaY || e.deltaX; if (!d) return;
+    if (e.shiftKey) it.rot = +normDeg((+it.rot || 0) + (d > 0 ? 3 : -3)).toFixed(1);
+    else {
+      const k = Math.exp(-d * 0.0012);
+      if (it === selOverlay()) { const size = clamp((+it.size || 46) * k, 20, 120), real = size / (+it.size || 46); it.size = Math.round(size); it.w = +clamp(it.w * real, 0.2, 0.95).toFixed(3); }
+      else it.w = +clamp(it.w * k, 0.03, 3).toFixed(3);
+    }
+    requestDraw(); clearTimeout(wheelT); wheelT = setTimeout(save, 250); return;
+  }
   if (!baseSel() || player.playing) return;
   const p = selPanel(), r0 = baseRect(p); if (!r0) return;
   e.preventDefault();
@@ -9033,16 +9082,27 @@ function openInlineEdit(o, opt = {}) {
     save(); if (tab === 'text') renderInspector(); renderPanels(); requestDraw();
   });
 }
-/* ---- 변형(F): 위치·크기·각도를 숫자로 ---- */
+/* ---- 변형(F): 화면에서 끌고 굴려서 바꾸고, 정확한 값은 작은 창에서 ---- */
+const XF = { it: null };
+const xfValue = (it, k) => k === 'x' || k === 'y' ? it[k] * 100 : k === 'w' ? it.w * 100 : k === 'size' ? +it.size : +it.rot || 0;
+function syncXform() { // 끌거나 굴려 바뀐 값을 창에 반영. 고른 것이 바뀌면 창도 따라간다
+  const dlg = $('#dlgXform'); if (!dlg.open) return;
+  const it = selOverlay() || selLayerObj();
+  if (it !== XF.it) { if (!it || it.lock) dlg.close(); else setTimeout(openXform, 0); return; }
+  $$('[data-x]', dlg).forEach(i => { if (i !== document.activeElement) i.value = +xfValue(it, i.dataset.x).toFixed(1); });
+}
+function closeXform() { const dlg = $('#dlgXform'); if (!dlg.open) return; dlg.close(); save(); if (tab === 'text' || tab === 'layer') renderInspector(); renderPanels(); requestDraw(); }
 function openXform() {
-  const dlg = $('#dlgXform'), p = selPanel(), o = selOverlay(), l = selLayerObj(), it = o || l;
+  if (stageTool !== 'select') setStageTool('select');
+  const dlg = $('#dlgXform'), o = selOverlay(), l = selLayerObj(), it = o || l;
   if (!it) { setBase(!selBase); return; } // 고른 것이 없으면 컷 그림 이동·크기
   if (it.lock) return toast('잠긴 레이어입니다. 레이어 탭에서 잠금을 풀어 주세요');
-  const row = (k, name, value, step, min, max) => `<label><span>${name}</span><input type="number" data-x="${k}" value="${+value.toFixed(1)}" step="${step}" min="${min}" max="${max}"></label>`;
+  XF.it = it;
+  const row = (k, name, step, min, max) => `<label><span>${name}</span><input type="number" data-x="${k}" value="${+xfValue(it, k).toFixed(1)}" step="${step}" min="${min}" max="${max}"></label>`;
   dlg.innerHTML = '<div class="row" style="justify-content:space-between;margin-bottom:6px"><b>변형</b><button type="button" class="ib" data-x-close aria-label="닫기">✕</button></div>' +
-    row('x', '가로 (%)', it.x * 100, 0.5, -30, 130) + row('y', '세로 (%)', it.y * 100, 0.5, -30, 130) +
-    (o ? row('size', '글자 크기', +o.size, 1, 12, 200) + row('w', '줄 너비 (%)', o.w * 100, 1, 20, 95) : row('w', '크기 (%)', l.w * 100, 1, 3, 300)) +
-    row('rot', '각도 (°)', +it.rot || 0, 1, -180, 180) + '<p class="note">Enter·Esc: 닫기 · 화면의 손잡이로도 조절됩니다</p>';
+    '<p class="note" style="margin:0 0 8px">모서리 끌기: 크기<br>테두리 바깥 끌기: 회전 (Shift: 15°씩)<br>안쪽 끌기: 이동<br>휠: 크기 · Shift+휠: 회전<br>Enter·Esc: 끝내기</p>' +
+    row('x', '가로 (%)', 0.5, -30, 130) + row('y', '세로 (%)', 0.5, -30, 130) +
+    (o ? row('size', '글자 크기', 1, 12, 200) + row('w', '줄 너비 (%)', 1, 20, 95) : row('w', '크기 (%)', 1, 3, 300)) + row('rot', '각도 (°)', 1, -180, 180);
   $$('[data-x]', dlg).forEach(i => (i.oninput = () => {
     const v = parseFloat(i.value); if (Number.isNaN(v)) return;
     const k = i.dataset.x, n = clamp(v, +i.min, +i.max);
@@ -9051,11 +9111,21 @@ function openXform() {
     else { const before = it[k]; it[k] = n / 100; if (it.tail) it.tail = { ...it.tail, [k]: it.tail[k] + it[k] - before }; }
     prepareFonts(); save(); requestDraw();
   }));
-  const close = () => { dlg.close(); save(); if (tab === 'text' || tab === 'layer') renderInspector(); renderPanels(); };
-  $('[data-x-close]', dlg).onclick = close;
-  dlg.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); close(); } };
+  $('[data-x-close]', dlg).onclick = closeXform;
+  dlg.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); closeXform(); } };
   if (!dlg.open) dlg.show();
-  const first = $('[data-x]', dlg); first.focus(); first.select();
+  document.activeElement?.blur(); // 창이 열려도 단축키와 휠이 바로 먹게
+  requestDraw();
+}
+/* 끄는 동안 지금 각도·크기를 손끝 옆에 보여 준다 */
+function drawDragLabel(ctx) {
+  if (!drag || !drag.pt) return;
+  const m = drag.mode, it = drag.o || drag.l;
+  const text = m === 'rotate' ? `${+it.rot || 0}°` : m === 'resize' ? `글자 ${it.size}` : m === 'width' ? `너비 ${Math.round(it.w * 100)}%` : m === 'lresize' ? `크기 ${Math.round(it.w * 100)}%` : m === 'bresize' ? `크기 ${Math.round((+selPanel().zoom || 1) * 100)}%` : '';
+  if (!text) return;
+  const u = PX(), x = clamp(drag.pt.x + 14 * u, 4 * u, W - 90 * u), y = clamp(drag.pt.y - 28 * u, 4 * u, H - 26 * u);
+  ctx.save(); ctx.font = `600 ${13 * u}px sans-serif`; const w = ctx.measureText(text).width + 12 * u;
+  ctx.fillStyle = 'rgba(20,20,30,.85)'; ctx.fillRect(x, y, w, 21 * u); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + 6 * u, y + 11 * u); ctx.restore();
 }
 $$('#stageToolbar [data-tool]').forEach(b => (b.onclick = () => setStageTool(b.dataset.tool)));
 $('#toolXform').onclick = openXform;
@@ -9079,12 +9149,13 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'KeyT') setStageTool('text');
   else if (e.code === 'KeyO') setStageTool('balloon');
   else if (e.code === 'KeyF') openXform();
+  else if (e.key === 'Enter' && $('#dlgXform').open) closeXform();
   else if (e.code === 'KeyP') setStageTool('pen');
   else if (e.code === 'KeyB') setStageTool('brush');
   else if (e.code === 'KeyE') setStageTool('eraser');
   else if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && isPaint()) { const v = PTS.size[stageTool]; setPaint('size', v + (e.code === 'BracketRight' ? 1 : -1) * Math.max(1, Math.round(v * (e.shiftKey ? 0.3 : 0.1)))); }
   else if (e.key === 'Escape') {
-    if ($('#dlgXform').open) $('#dlgXform').close();
+    if ($('#dlgXform').open) closeXform();
     else if (stageTool !== 'select') setStageTool('select');
     else if (selOv || selLayer) { selOv = null; selLayer = null; if (tab === 'text' || tab === 'layer') renderInspector(); requestDraw(); }
     else return;
