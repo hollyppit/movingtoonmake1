@@ -166,11 +166,29 @@ const ClipExport = (() => {
     return cat(...out);
   }
 
+  /* 컷 테두리 벡터: 직선 다각형(점 88바이트). 테두리 선과 칸 밖을 가리는 마스크는 클립스튜디오가 이 점에서 직접 만든다 */
+  function frameData(tpl, points, color, width) {
+    const head = tpl.slice(0, 100), point = tpl.subarray(100, 188), hd = view(head), n = points.length, pad = Math.ceil(width / 2) + 2;
+    const xs = points.map(p => p.x), ys = points.map(p => p.y);
+    hd.setUint32(16, n);
+    [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad].forEach((v, k) => hd.setInt32(24 + k * 4, Math.round(v)));
+    color.forEach((c, k) => hd.setUint32(40 + k * 4, (c * 0x01010101) >>> 0));
+    hd.setFloat64(88, width);
+    return cat(head, ...points.map((p, i) => {
+      const q = points[(i + 1) % n], b = point.slice(), d = view(b);
+      d.setFloat64(0, p.x); d.setFloat64(8, p.y);
+      [Math.min(p.x, q.x) - pad, Math.min(p.y, q.y) - pad, Math.max(p.x, q.x) + pad, Math.max(p.y, q.y) + pad].forEach((v, k) => d.setInt32(16 + k * 4, Math.round(v)));
+      d.setFloat32(76, 0);
+      return b;
+    }));
+  }
+
   /* ---------- 만들기 ----------
-     layers(아래 → 위): { type:'raster', name, canvas(전체 크기) }
+     layers(아래 → 위): { type:'raster', name, canvas(전체 크기) 또는 make() }
+       | { type:'frame', name, points:[{x,y}], color:[r,g,b], width, children:[layers] }  (컷 테두리 폴더)
        | { type:'balloon', name, objects }
        | { type:'text', name, text(줄바꿈은 \r\n), font:[표시 이름, PostScript], pt, color:[r,g,b], box:{left,top,width,height}, cache(캔버스 width+1 × height+13), edge:{width,color}|null } */
-  async function build({ width: W, height: H, layers, preview }) {
+  async function build({ width: W, height: H, layers, preview, dpi = 300 }) {
     if (!window.CompressionStream) throw new Error('이 브라우저는 압축 기능을 지원하지 않습니다. 최신 Chrome·Edge를 쓰세요');
     const [SQL, file] = await Promise.all([loadSql(), loadTemplate()]);
     let chunks = readChunks(file);
@@ -191,12 +209,20 @@ const ClipExport = (() => {
       };
 
       const RASTER = 3, TEXT = 5, PAPER = 4;
-      const BALLOON = one('select MainId from Layer where VectorNormalBalloonIndex>0').MainId;
-      const rasterTpl = row('Layer', RASTER), textTpl = row('Layer', TEXT), balloonTpl = row('Layer', BALLOON);
+      const BALLOON = one('select MainId from Layer where VectorNormalType=1').MainId, FRAME = one('select MainId from Layer where VectorNormalType=3').MainId;
+      const rasterTpl = row('Layer', RASTER), textTpl = row('Layer', TEXT), balloonTpl = row('Layer', BALLOON), frameTpl = row('Layer', FRAME);
       const cacheIdOf = layer => view(parseRecords(layer.TextLayerAttributes, 0).find(r => r[0] === 50)[1]).getUint32(0, true);
       const textCacheTpl = cacheIdOf(textTpl);
-      const vectorTpl = one('select * from VectorObjectList where LayerId=?', BALLOON);
-      const vectorChunk = chunkOf(dec.decode(vectorTpl.VectorData)), vectorBytes = vectorChunk.data.slice(56);
+      const vectorOf = id => { const r = one('select * from VectorObjectList where LayerId=?', id); return { row: r, bytes: chunkOf(dec.decode(r.VectorData)).data.slice(56) }; };
+      const balloonVector = vectorOf(BALLOON), frameVector = vectorOf(FRAME);
+      run('update Canvas set CanvasResolution=?', dpi);
+      run('update Project set DefaultPageResolution=?', dpi);
+      const addVector = (tpl, layerId, data) => {
+        const key = newKey(), V = next('VectorObjectList');
+        putChunk(key, cat(u64be(40), ascii(key), u64be(data.length), data));
+        insert('VectorObjectList', { ...tpl.row, MainId: V, LayerId: layerId, VectorData: enc.encode(key) });
+        return V;
+      };
       const dottedBrush = one('select MainId from BrushStyle where AutoIntervalType=0').MainId; // 점 간격을 직접 정한 브러시 = 점선
 
       /* 캔버스 크기: 레이어의 축소판(100·50·25·12.5·6.25%)까지 맞춘다 */
@@ -219,6 +245,7 @@ const ClipExport = (() => {
         }
       }
       await fillMips(row('Layer', PAPER).LayerRenderMipmap, null);
+      await fillMips(row('Layer', one('select CanvasRootFolder v from Canvas').v).LayerRenderMipmap, null); // 최상위 폴더: 빠뜨리면 틀 크기(1080×1920) 밖이 안 그려진다
 
       /* 틀 레이어 복제: 축소판·썸네일(글자면 글자 그림까지) 항목을 새 번호로 */
       function cloneLayer(tpl, extraOffscreen) {
@@ -229,30 +256,46 @@ const ClipExport = (() => {
           if (old) { const data = old.data.slice(); data.set(ascii(key), 8); putChunk(key, data); }
           return id;
         };
-        const infos = mipChain(tpl.LayerRenderMipmap), ids = infos.map(() => next('MipmapInfo'));
-        infos.forEach((mi, k) => insert('MipmapInfo', { ...mi, MainId: ids[k], LayerId: L, Offscreen: cloneOff(mi.Offscreen), NextIndex: ids[k + 1] || 0 }));
-        insert('Mipmap', { ...row('Mipmap', tpl.LayerRenderMipmap), MainId: MM, LayerId: L, BaseMipmapInfo: ids[0] });
-        const th = row('LayerThumbnail', tpl.LayerRenderThumbnail);
-        insert('LayerThumbnail', { ...th, MainId: TH, LayerId: L, ThumbnailOffscreen: cloneOff(th.ThumbnailOffscreen) });
+        const cloneMip = (from, to) => {
+          const infos = mipChain(from), ids = infos.map(() => next('MipmapInfo'));
+          infos.forEach((mi, k) => insert('MipmapInfo', { ...mi, MainId: ids[k], LayerId: L, Offscreen: cloneOff(mi.Offscreen), NextIndex: ids[k + 1] || 0 }));
+          insert('Mipmap', { ...row('Mipmap', from), MainId: to, LayerId: L, BaseMipmapInfo: ids[0] });
+          return to;
+        };
+        const cloneThumb = (from, to) => { const th = row('LayerThumbnail', from); insert('LayerThumbnail', { ...th, MainId: to, LayerId: L, ThumbnailOffscreen: cloneOff(th.ThumbnailOffscreen) }); return to; };
+        cloneMip(tpl.LayerRenderMipmap, MM);
+        cloneThumb(tpl.LayerRenderThumbnail, TH);
+        const values = { MainId: L, LayerSelect: 0, LayerNextIndex: 0, LayerUuid: crypto.randomUUID(), LayerRenderMipmap: MM, LayerRenderThumbnail: TH };
+        const more = []; // 컷 테두리 폴더: 마스크와 테두리 선의 축소판도 복제
+        for (const key of ['LayerLayerMaskMipmap', 'ComicFrameLineMipmap']) if (tpl[key]) { values[key] = cloneMip(tpl[key], next('Mipmap')); more.push(values[key]); }
+        if (tpl.LayerLayerMaskThumbnail) values.LayerLayerMaskThumbnail = cloneThumb(tpl.LayerLayerMaskThumbnail, next('LayerThumbnail'));
         const extra = extraOffscreen ? cloneOff(extraOffscreen) : 0;
-        insert('Layer', { ...tpl, MainId: L, LayerSelect: 0, LayerNextIndex: 0, LayerUuid: crypto.randomUUID(), LayerRenderMipmap: MM, LayerRenderThumbnail: TH });
-        return { L, MM, extra };
+        insert('Layer', { ...tpl, ...values });
+        return { L, MM, extra, more };
       }
 
+      /* 레이어 목록을 아래 → 위 순서로 만든다. 컷 테두리는 안의 레이어를 먼저 만든 뒤 폴더에 잇는다 */
+      async function addLayers(list) {
       const order = [];
-      for (const layer of layers) {
-        if (layer.type === 'raster') {
+      for (const layer of list) {
+        if (layer.type === 'frame') {
+          const { L, MM, more } = cloneLayer(frameTpl);
+          for (const mm of [MM, ...more]) await fillMips(mm, null);
+          const V = addVector(frameVector, L, frameData(frameVector.bytes, layer.points, layer.color, layer.width));
+          const inside = await addLayers(layer.children);
+          inside.forEach((id, i) => update('Layer', id, { LayerNextIndex: inside[i + 1] || 0 }));
+          update('Layer', L, { LayerName: layer.name, VectorNormalBalloonIndex: V, LayerFirstChildIndex: inside[0] || 0 });
+          order.push(L);
+        } else if (layer.type === 'raster') {
           const { L, MM } = cloneLayer(rasterTpl);
-          await fillMips(MM, layer.canvas);
+          await fillMips(MM, layer.canvas || layer.make()); // 큰 페이지는 필요할 때 그려 메모리를 아낀다
           update('Layer', L, { LayerName: layer.name });
           order.push(L);
         } else if (layer.type === 'balloon') { // 미리 그린 그림 없이 클립스튜디오가 벡터에서 직접 그린다
           const { L, MM, extra } = cloneLayer(balloonTpl, cacheIdOf(balloonTpl));
           await fillMips(MM, null);
           const point50 = (bytes, from) => { const list = parseRecords(bytes, from); for (const r of list) if (r[0] === 50) view(r[1]).setUint32(0, extra, true); return buildRecords(list, from === 4); };
-          const key = newKey(), data = balloonData(vectorBytes, layer.objects, dottedBrush), V = next('VectorObjectList');
-          putChunk(key, cat(u64be(40), ascii(key), u64be(data.length), data));
-          insert('VectorObjectList', { ...vectorTpl, MainId: V, LayerId: L, VectorData: enc.encode(key) });
+          const V = addVector(balloonVector, L, balloonData(balloonVector.bytes, layer.objects, dottedBrush));
           const values = { LayerName: layer.name, VectorNormalBalloonIndex: V, TextLayerAttributes: point50(balloonTpl.TextLayerAttributes, 0) };
           if (balloonTpl.TextLayerAddAttributesV01) values.TextLayerAddAttributesV01 = point50(balloonTpl.TextLayerAddAttributesV01, 4);
           update('Layer', L, values);
@@ -271,20 +314,24 @@ const ClipExport = (() => {
           order.push(L);
         }
       }
+      return order;
+      }
+      const order = await addLayers(layers);
 
       /* 틀 레이어는 지우고, 용지 위에 만든 순서대로 잇는다 */
-      chunks = chunks.filter(x => x !== chunkOf(dec.decode(vectorTpl.VectorData)));
-      run('delete from ExternalChunk where ExternalID=?', dec.decode(vectorTpl.VectorData));
-      run('delete from VectorObjectList where MainId=?', vectorTpl.MainId);
-      for (const id of [RASTER, TEXT, BALLOON]) {
-        const l = row('Layer', id);
+      for (const v of [balloonVector.row, frameVector.row]) {
+        const key = dec.decode(v.VectorData), c = chunkOf(key);
+        chunks = chunks.filter(x => x !== c);
+        run('delete from ExternalChunk where ExternalID=?', key);
+        run('delete from VectorObjectList where MainId=?', v.MainId);
+      }
+      for (const id of [RASTER, TEXT, BALLOON, FRAME]) {
         for (const o of all('select BlockData from Offscreen where LayerId=?', id)) {
           const key = dec.decode(o.BlockData), c = chunkOf(key);
           if (c) chunks = chunks.filter(x => x !== c);
           run('delete from ExternalChunk where ExternalID=?', key);
         }
-        run('delete from Mipmap where MainId=?', l.LayerRenderMipmap);
-        for (const t of ['MipmapInfo', 'Offscreen', 'LayerThumbnail']) run(`delete from ${t} where LayerId=?`, id);
+        for (const t of ['Mipmap', 'MipmapInfo', 'Offscreen', 'LayerThumbnail']) run(`delete from ${t} where LayerId=?`, id);
         run('delete from Layer where MainId=?', id);
       }
       [PAPER, ...order].forEach((id, i, a) => update('Layer', id, { LayerNextIndex: a[i + 1] || 0 }));
@@ -339,25 +386,31 @@ function clipColor(value) {
   const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#111'; g.fillStyle = value || '#111'; g.fillRect(0, 0, 1, 1);
   return Array.from(g.getImageData(0, 0, 1, 1).data.slice(0, 3));
 }
-async function clipTextLayer(o, name) {
-  if (!(o.text || '').trim()) return null;
-  const probe = document.createElement('canvas').getContext('2d'), L = layoutOv(probe, o), f = clipFont(o), px = o.size;
+/* 가운데 정렬 글자 레이어. 좌표·크기는 결과 캔버스(px) 기준 */
+async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, dpi = 300 }) {
   const css = `${f.weight} ${px}px ${f.css}`;
-  await document.fonts.load(css, o.text).catch(() => {});
-  probe.font = css;
-  const lines = L.lines.map(s => s || ' '), pitch = px * 1.2;
-  const width = Math.ceil(Math.max(...lines.map(s => probe.measureText(s).width)) + px * 0.3), height = Math.ceil(lines.length * pitch);
-  const color = clipColor(o.color);
+  await document.fonts.load(css, lines.join('')).catch(() => {});
+  const probe = document.createElement('canvas').getContext('2d'); probe.font = css;
+  const list = lines.map(s => s || ' '), pitch = px * 1.2;
+  const width = Math.ceil(Math.max(...list.map(s => probe.measureText(s).width)) + px * 0.3), height = Math.ceil(list.length * pitch);
   const cache = document.createElement('canvas'); cache.width = width + 1; cache.height = height + 13;
   const g = cache.getContext('2d'); g.font = css; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = `rgb(${color})`;
-  lines.forEach((s, i) => g.fillText(s, width / 2, pitch * (i + 0.5)));
+  list.forEach((s, i) => g.fillText(s, width / 2, pitch * (i + 0.5)));
   return {
-    type: 'text', name: name + ' · ' + lines.join(' ').slice(0, 24), text: lines.join('\r\n'), font: f.font,
-    pt: px * 72 / 300, // 캔버스 300dpi 기준
-    color, cache,
-    box: { left: Math.round(o.x * W - width / 2), top: Math.round(o.y * H - height / 2 + px * 0.04), width, height },
-    edge: o.kind === 'caption' ? { width: Math.max(2, (+o.strokeW || 4) * 2.2) / 2, color: clipColor(o.stroke || '#000') } : null,
+    type: 'text', name: name + ' · ' + list.join(' ').slice(0, 24), text: list.join('\r\n'), font: f.font,
+    pt: px * 72 / dpi, color, cache,
+    box: { left: Math.round(cx - width / 2), top: Math.round(cy - height / 2), width, height }, edge,
   };
+}
+/* 말풍선 하나의 글자. tf = { x, y, s }: 컷 좌표 → 결과 좌표 */
+async function clipTextLayer(o, name, tf = { x: 0, y: 0, s: 1 }, dpi = 300) {
+  if (!(o.text || '').trim()) return null;
+  const L = layoutOv(document.createElement('canvas').getContext('2d'), o);
+  return clipText({
+    name, lines: L.lines, font: clipFont(o), px: o.size * tf.s, color: clipColor(o.color), dpi,
+    cx: tf.x + o.x * W * tf.s, cy: tf.y + (o.y * H + o.size * 0.04) * tf.s,
+    edge: o.kind === 'caption' ? { width: Math.max(2, (+o.strokeW || 4) * 2.2) / 2 * tf.s, color: clipColor(o.stroke || '#000') } : null,
+  });
 }
 /* ---- 앱 말풍선 모양 → 편집 가능한 클립스튜디오 말풍선 (drawShape 와 같은 도형을 2차 베지어 점으로) ----
    조각 = { a(시작), c(조절점), b(끝) }. 좌표는 말풍선 중심 기준 */
@@ -428,37 +481,138 @@ function clipBalloon(o, L, tip) {
   }
   return objects;
 }
-async function exportCutClip(p) {
-  await loadFontsNow();
-  for (const id of [curAsset(p), ...(p.layers || []).map(l => l.assetId), ...p.overlays.map(o => o.shapeImg)].filter(Boolean)) if (assets.has(id)) await waitImg(id);
-  const layers = [], blank = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
-  const raster = (name, draw) => {
-    const c = blank(), g = c.getContext('2d', { willReadFrequently: true }); draw(g);
-    const px = g.getImageData(0, 0, W, H).data;
-    for (let i = 3; i < px.length; i += 4) if (px[i]) { layers.push({ type: 'raster', name, canvas: c }); return; } // 빈 레이어는 넣지 않는다
-  };
-  raster('컷 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false }));
-  (p.layers || []).forEach((l, i) => { if (l.vis) raster((l.ink ? '효과음 ' : '이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); });
+/* 컷의 말풍선들을 아래 → 위 레이어로. tf: 컷 좌표 → 결과 좌표, size: 결과 캔버스 크기 */
+async function clipOverlayLayers(overlays, tf, size, dpi, label = '') {
+  const layers = [];
+  const raster = (name, draw) => layers.push({ type: 'raster', name, make: () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; const g = c.getContext('2d'); g.translate(tf.x, tf.y); g.scale(tf.s, tf.s); draw(g); return c; } });
   let n = 0;
-  for (const batch of bubbleBatches(p.overlays)) {
+  for (const batch of bubbleBatches(overlays)) {
     n++;
-    if (batch.length > 1) raster('연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
+    if (batch.length > 1) raster(label + '연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
     else {
       const o = batch[0], L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
       const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? { x: o.tail.x * W - x, y: o.tail.y * H - y } : null;
       const objects = o.kind === 'caption' ? null : clipBalloon(o, L, tip);
       if (objects) {
-        layers.push({ type: 'balloon', name: '말풍선 ' + n, objects });
-        if (o.kind === 'narration' && (+o.strokeW || 0) > 0) raster('내레이션 안쪽 선 ' + n, g => { // 이중 테두리의 안쪽 선은 그림으로
+        const px = v => tf.x + v * tf.s, py = v => tf.y + v * tf.s;
+        layers.push({ type: 'balloon', name: label + '말풍선 ' + n, objects: objects.map(b => ({ ...b, width: b.width * tf.s, segments: b.segments.map(q => ({ x: px(q.x), y: py(q.y), cx: px(q.cx), cy: py(q.cy) })) })) });
+        if (o.kind === 'narration' && (+o.strokeW || 0) > 0) raster(label + '내레이션 안쪽 선 ' + n, g => { // 이중 테두리의 안쪽 선은 그림으로
           g.translate(x, y); g.globalAlpha = 0.35; g.strokeStyle = o.stroke || '#111'; g.lineWidth = Math.max(1, o.strokeW * 0.6); g.strokeRect(-L.rx + 9, -L.ry + 9, L.rx * 2 - 18, L.ry * 2 - 18);
         });
-      } else raster('말풍선 ' + n, g => { g.translate(x, y); drawShape(g, o, L, tip); });
+      } else if (o.kind !== 'caption') raster(label + '말풍선 ' + n, g => { g.translate(x, y); drawShape(g, o, L, tip); });
     }
     for (let j = 0; j < batch.length; j++) {
-      const t = await clipTextLayer(batch[j], '대사 ' + n + (batch.length > 1 ? '-' + (j + 1) : ''));
+      const t = await clipTextLayer(batch[j], label + '대사 ' + n + (batch.length > 1 ? '-' + (j + 1) : ''), tf, dpi);
       if (t) layers.push(t);
     }
   }
-  const full = await renderCutCanvas(p, { text: true }), preview = new Uint8Array(await (await canvasBlob(full, 'image/png')).arrayBuffer());
-  return ClipExport.build({ width: W, height: H, layers, preview: { data: preview, width: W, height: H } });
+  return layers;
+}
+async function clipWaitCut(p) {
+  for (const id of [curAsset(p), ...(p.layers || []).map(l => l.assetId), ...p.overlays.map(o => o.shapeImg)].filter(Boolean)) if (assets.has(id)) await waitImg(id);
+}
+/* 컷의 그림 레이어들. place(g): 결과 좌표에서 컷 좌표로 옮기는 변환(필요하면 잘라내기 포함) */
+function clipArtLayers(p, size, place, label = '') {
+  const raster = (name, draw) => ({ type: 'raster', name, make: () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; const g = c.getContext('2d'); place(g); draw(g); return c; } });
+  return [
+    raster(label + '컷 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false })),
+    ...(p.layers || []).filter(l => l.vis).map((l, i) => raster(label + (l.ink ? '효과음 ' : '이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true }))),
+  ];
+}
+async function clipPreview(canvas) {
+  const k = Math.min(1, 1920 / Math.max(canvas.width, canvas.height)), c = document.createElement('canvas');
+  c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  return { data: new Uint8Array(await (await canvasBlob(c, 'image/png')).arrayBuffer()), width: c.width, height: c.height };
+}
+async function exportCutClip(p) {
+  await loadFontsNow(); await clipWaitCut(p);
+  const size = { width: W, height: H };
+  const layers = [...clipArtLayers(p, size, () => {}), ...await clipOverlayLayers(p.overlays, { x: 0, y: 0, s: 1 }, size, 300)];
+  return ClipExport.build({ ...size, layers, preview: await clipPreview(await renderCutCanvas(p, { text: true })) });
+}
+
+/* ---- 인쇄 배치 → 페이지마다 .clip 한 개 (exportPrintPsd 와 같은 배치 계산). 테두리 있는 칸은 컷 테두리 폴더가 된다 ---- */
+async function clipPrintPage(job, dpi) {
+  const cfg = PR(), k = dpi / 25.4, [tw, th] = job.mm, M = cropMargin(), off = Math.round(M * k), pw = tw * k, ph = th * k;
+  const size = { width: Math.round((tw + M * 2) * k), height: Math.round((th + M * 2) * k) };
+  const full = () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; return c; };
+  const raster = (name, draw, trim = true) => ({ type: 'raster', name, make: () => { const c = full(), g = c.getContext('2d'); g.translate(off, off); if (M && trim) { g.beginPath(); g.rect(0, 0, pw, ph); g.clip(); } draw(g); return c; } });
+  const paper = raster('종이', g => { g.fillStyle = '#fff'; g.fillRect(-off, -off, size.width, size.height); g.fillStyle = job.kind === 'cover' ? cfg.cover.bg : cfg.bg; g.fillRect(-cropBleed() * k, -cropBleed() * k, pw + cropBleed() * k * 2, ph + cropBleed() * k * 2); }, false);
+  const layers = [paper];
+  let frame = 0;
+  for (const it of job.items) {
+    if (it.vis === false) continue;
+    const f = itemFrac(it, job.kind), rx = f.x * pw, ry = f.y * ph, rw = f.w * pw, rh = f.h * ph, type = it.type || 'cut';
+    const clipRect = g => { g.beginPath(); g.rect(rx, ry, rw, rh); g.clip(); };
+    if (type === 'text') {
+      const px = Math.max(1, (+it.size || 14) * 0.3528 * k), mode = it.mode || 'h', text = String(it.text || '');
+      if (it.bg && +it.bgOp > 0) layers.push(raster('글상자 배경', g => drawTextItem(g, { ...it, text: '' }, rx, ry, rw, rh, k)));
+      if (mode === 'h' && (it.align || 'center') === 'center' && text.trim()) { // 가운데 정렬 가로글만 편집 가능한 글자로
+        const base = clipFont({ font: it.font || 'sans', kind: it.bold ? 'caption' : 'text' });
+        const font = it.bold ? base : { ...base, weight: 400, font: [base.font[0].replace(/ \S+$/, ' Regular'), base.font[1].replace(/(ExtraBold|Bold)$/, '')] };
+        await document.fonts.load(`${font.weight} ${px}px ${font.css}`, text).catch(() => {});
+        const probe = document.createElement('canvas').getContext('2d'); probe.font = `${font.weight} ${px}px ${font.css}`;
+        layers.push(await clipText({ name: '글상자', lines: wrap(probe, text, Math.max(px, rw - px * 0.4)), font, px, color: clipColor(it.color), cx: off + rx + rw / 2, cy: off + ry + rh / 2, dpi }));
+      } else if (text.trim()) layers.push(raster('글상자 글', g => drawTextItem(g, { ...it, bgOp: 0 }, rx, ry, rw, rh, k)));
+      continue;
+    }
+    const p = type === 'cut' ? cutOf(it) : null;
+    if (type === 'cut' && !p) continue;
+    if (p) await clipWaitCut(p); else if (assets.has(it.assetId)) await waitImg(it.assetId);
+    const border = itemBorderSpec(it), xf = p || hasOv(it) ? cutXform(it, rx, ry, rw, rh) : null;
+    const label = border ? '' : (p ? prCutName(it.cut) : '이미지') + ' ';
+    /* 그림: 테두리 폴더 안에서는 마스크가 가려 주므로 칸으로 잘라내지 않는다 → 클립스튜디오에서 칸을 넓히면 더 보인다 */
+    const art = p
+      ? clipArtLayers(p, size, g => { g.translate(off, off); if (M) { g.beginPath(); g.rect(0, 0, pw, ph); g.clip(); } if (!border) clipRect(g); g.translate(xf.ox, xf.oy); g.scale(xf.kc, xf.kc); }, label)
+      : [raster(it.ink ? '효과음 · ' + (it.name || '') : label + '그림', g => drawItem(g, { ...it, borderOn: false, ov: null, xo: null }, rx, ry, rw, rh, k, () => null, job.kind))];
+    /* 말풍선: 옮기지 않은 것은 칸 안(폴더 안), 옮기거나 키운 것은 칸 밖으로 나갈 수 있게 폴더 위에 */
+    const inside = [], outside = [];
+    if (xf && (p || hasOv(it))) {
+      const list = ovList(it), at = { x: off + xf.ox, y: off + xf.oy, s: xf.kc }, isMoved = o => ovMoved(it.ov?.[o.id]);
+      if (list.some(o => o.bubbleGroup)) (list.some(isMoved) ? outside : inside).push(...await clipOverlayLayers(printBubbleList(list, it.ov), at, size, dpi, label));
+      else {
+        inside.push(...await clipOverlayLayers(printBubbleList(list.filter(o => !isMoved(o)), it.ov), at, size, dpi, label));
+        outside.push(...await clipOverlayLayers(printBubbleList(list.filter(isMoved), it.ov), at, size, dpi, label + '옮긴 '));
+      }
+    }
+    if (border) {
+      layers.push({
+        type: 'frame', name: (p ? prCutName(it.cut) : '이미지') + ' 칸 ' + (++frame), color: clipColor(border.color), width: border.w * k,
+        points: [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(([x, y]) => ({ x: off + x, y: off + y })),
+        children: [...art, ...inside],
+      });
+    } else layers.push(...art, ...inside);
+    layers.push(...outside);
+  }
+  if (job.kind === 'body' && cfg.pageNums) {
+    const px = 3.4 * k;
+    layers.push(await clipText({ name: '쪽 번호', lines: [String(cfg.pages.indexOf(job.page) + 1)], font: { css: '"Nanum Gothic", sans-serif', weight: 400, font: ['나눔고딕 Regular', 'NanumGothic'] }, px, color: clipColor(/^#0|^#1/i.test(cfg.bg) ? '#fff' : '#222'), cx: off + pw / 2, cy: off + ph - Math.max(2.6, cfg.margin * 0.38) * k - px * 0.35, dpi }));
+  }
+  if (M) layers.push(raster('재단선·도련', g => drawCropMarks(g, job.kind, k, tw, th, false), false));
+  /* 파일 탐색기에 보일 미리보기: 인쇄 화면과 같은 그리기 */
+  const cuts = new Map();
+  for (const it of job.items) { const p = (it.type || 'cut') === 'cut' && cutOf(it); if (p && !cuts.has(p.id)) cuts.set(p.id, await renderCutCanvas(p, { text: true })); }
+  const preview = full(), pg = preview.getContext('2d');
+  pg.drawImage(paper.make(), 0, 0);
+  pg.translate(off, off);
+  drawTarget(pg, job.kind, k, id => cuts.get(id), { page: job.page });
+  return ClipExport.build({ ...size, layers, dpi, preview: await clipPreview(preview) });
+}
+async function exportPrintClip() {
+  const button = $('#prClip'), st = $('#prExSt'), cfg = PR(), dpi = +$('#prDpi').value || 300, range = $('#prRange').value;
+  const jobs = [];
+  if (range !== 'body' && cfg.cover.items.length) jobs.push({ kind: 'cover', items: cfg.cover.items, mm: targetMM('cover'), name: '표지' });
+  if (range !== 'cover') cfg.pages.forEach((pg, i) => jobs.push({ kind: 'body', items: pg.panels, page: pg, mm: prPageMM(), name: '본문_' + String(i + 1).padStart(2, '0') }));
+  if (!jobs.length) return toast('내보낼 내용이 없습니다');
+  button.disabled = true; const files = [];
+  try {
+    await loadFontsNow();
+    for (const job of jobs) {
+      st.className = 'st'; st.textContent = job.name + ' CLIP 만드는 중… (페이지가 크면 오래 걸립니다)';
+      files.push({ name: safeName(P.title) + '_' + job.name + '.clip', blob: await clipPrintPage(job, dpi) });
+      await new Promise(r => setTimeout(r, 0));
+    }
+    download(await makeZip(files), safeName(P.title) + '_인쇄용_CLIP.zip'); st.className = 'st ok'; st.textContent = '✓ CLIP ' + files.length + '장 저장 (' + dpi + 'dpi)';
+  } catch (e) { st.className = 'st err'; st.textContent = '실패: ' + e.message; }
+  finally { button.disabled = false; }
 }
