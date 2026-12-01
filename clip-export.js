@@ -128,8 +128,47 @@ const ClipExport = (() => {
     return a;
   }
 
+  /* ---------- 말풍선 벡터: 물체 = 머리 100바이트 + 점(104바이트) × N. 점마다 다음 점까지의 2차 베지어 조절점 하나 (big endian)
+     object = { segments: [{ x, y, cx, cy }], line: [r,g,b], fill: [r,g,b], width, dotted } — 점선은 브러시(BrushStyle)로 정해진다 ---------- */
+  function balloonData(tpl, objects, dottedBrush) {
+    const head = tpl.subarray(0, 100), point = tpl.subarray(100 + 104, 100 + 208), out = [];
+    for (const o of objects) {
+      const h = head.slice(), hd = view(h), n = o.segments.length, pts = [], pad = Math.ceil(o.width / 2) + 2;
+      /* 점선: 점마다 "다음 동그라미까지 남은 거리(px)"를 적어야 간격이 고르다(e.clip 분석: 간격 = 굵기 × 4).
+         한 바퀴가 간격의 정수배가 되도록 굵기를 살짝 맞춰, 시작점에서 간격이 어긋나지 않게 한다 */
+      let width = o.width, gap = 0, run = 0, lengths = null;
+      if (o.dotted) {
+        lengths = o.segments.map((s, i) => {
+          const e = o.segments[(i + 1) % n]; let len = 0, px = s.x, py = s.y;
+          for (let k = 1; k <= 64; k++) { const t = k / 64, u = 1 - t, x = u * u * s.x + 2 * u * t * s.cx + t * t * e.x, y = u * u * s.y + 2 * u * t * s.cy + t * t * e.y; len += Math.hypot(x - px, y - py); px = x; py = y; }
+          return len;
+        });
+        const total = lengths.reduce((a, v) => a + v, 0);
+        gap = total / Math.max(1, Math.round(total / (width * 4))); width = gap / 4;
+      }
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      o.segments.forEach((s, i) => {
+        const nx = o.segments[(i + 1) % n], p = point.slice(), d = view(p);
+        const b = [Math.min(s.x, s.cx, nx.x) - pad, Math.min(s.y, s.cy, nx.y) - pad, Math.max(s.x, s.cx, nx.x) + pad, Math.max(s.y, s.cy, nx.y) + pad];
+        d.setFloat64(0, s.x); d.setFloat64(8, s.y); b.forEach((v, k) => d.setInt32(16 + k * 4, Math.round(v)));
+        d.setFloat64(88, s.cx); d.setFloat64(96, s.cy);
+        if (o.dotted) { const left = (gap - run % gap) % gap; d.setFloat32(76, gap - left < 1e-6 ? 0 : left); run += lengths[i]; }
+        box[0] = Math.min(box[0], b[0]); box[1] = Math.min(box[1], b[1]); box[2] = Math.max(box[2], b[2]); box[3] = Math.max(box[3], b[3]);
+        pts.push(p);
+      });
+      hd.setUint32(16, n); box.forEach((v, k) => hd.setInt32(24 + k * 4, Math.round(v)));
+      o.line.forEach((c, k) => hd.setUint32(40 + k * 4, (c * 0x01010101) >>> 0));
+      o.fill.forEach((c, k) => hd.setUint32(52 + k * 4, (c * 0x01010101) >>> 0));
+      hd.setFloat64(88, width);
+      if (o.dotted) hd.setUint32(80, dottedBrush); // 머리의 브러시 번호
+      out.push(h, ...pts);
+    }
+    return cat(...out);
+  }
+
   /* ---------- 만들기 ----------
      layers(아래 → 위): { type:'raster', name, canvas(전체 크기) }
+       | { type:'balloon', name, objects }
        | { type:'text', name, text(줄바꿈은 \r\n), font:[표시 이름, PostScript], pt, color:[r,g,b], box:{left,top,width,height}, cache(캔버스 width+1 × height+13), edge:{width,color}|null } */
   async function build({ width: W, height: H, layers, preview }) {
     if (!window.CompressionStream) throw new Error('이 브라우저는 압축 기능을 지원하지 않습니다. 최신 Chrome·Edge를 쓰세요');
@@ -152,8 +191,13 @@ const ClipExport = (() => {
       };
 
       const RASTER = 3, TEXT = 5, PAPER = 4;
-      const rasterTpl = row('Layer', RASTER), textTpl = row('Layer', TEXT);
-      const textCacheTpl = (() => { const rec = parseRecords(textTpl.TextLayerAttributes, 0).find(r => r[0] === 50); return view(rec[1]).getUint32(0, true); })();
+      const BALLOON = one('select MainId from Layer where VectorNormalBalloonIndex>0').MainId;
+      const rasterTpl = row('Layer', RASTER), textTpl = row('Layer', TEXT), balloonTpl = row('Layer', BALLOON);
+      const cacheIdOf = layer => view(parseRecords(layer.TextLayerAttributes, 0).find(r => r[0] === 50)[1]).getUint32(0, true);
+      const textCacheTpl = cacheIdOf(textTpl);
+      const vectorTpl = one('select * from VectorObjectList where LayerId=?', BALLOON);
+      const vectorChunk = chunkOf(dec.decode(vectorTpl.VectorData)), vectorBytes = vectorChunk.data.slice(56);
+      const dottedBrush = one('select MainId from BrushStyle where AutoIntervalType=0').MainId; // 점 간격을 직접 정한 브러시 = 점선
 
       /* 캔버스 크기: 레이어의 축소판(100·50·25·12.5·6.25%)까지 맞춘다 */
       run('update Canvas set CanvasWidth=?, CanvasHeight=?', W, H);
@@ -202,6 +246,17 @@ const ClipExport = (() => {
           await fillMips(MM, layer.canvas);
           update('Layer', L, { LayerName: layer.name });
           order.push(L);
+        } else if (layer.type === 'balloon') { // 미리 그린 그림 없이 클립스튜디오가 벡터에서 직접 그린다
+          const { L, MM, extra } = cloneLayer(balloonTpl, cacheIdOf(balloonTpl));
+          await fillMips(MM, null);
+          const point50 = (bytes, from) => { const list = parseRecords(bytes, from); for (const r of list) if (r[0] === 50) view(r[1]).setUint32(0, extra, true); return buildRecords(list, from === 4); };
+          const key = newKey(), data = balloonData(vectorBytes, layer.objects, dottedBrush), V = next('VectorObjectList');
+          putChunk(key, cat(u64be(40), ascii(key), u64be(data.length), data));
+          insert('VectorObjectList', { ...vectorTpl, MainId: V, LayerId: L, VectorData: enc.encode(key) });
+          const values = { LayerName: layer.name, VectorNormalBalloonIndex: V, TextLayerAttributes: point50(balloonTpl.TextLayerAttributes, 0) };
+          if (balloonTpl.TextLayerAddAttributesV01) values.TextLayerAddAttributesV01 = point50(balloonTpl.TextLayerAddAttributesV01, 4);
+          update('Layer', L, values);
+          order.push(L);
         } else {
           const { L, MM, extra } = cloneLayer(textTpl, textCacheTpl);
           await fillMips(MM, null);
@@ -218,7 +273,10 @@ const ClipExport = (() => {
       }
 
       /* 틀 레이어는 지우고, 용지 위에 만든 순서대로 잇는다 */
-      for (const id of [RASTER, TEXT]) {
+      chunks = chunks.filter(x => x !== chunkOf(dec.decode(vectorTpl.VectorData)));
+      run('delete from ExternalChunk where ExternalID=?', dec.decode(vectorTpl.VectorData));
+      run('delete from VectorObjectList where MainId=?', vectorTpl.MainId);
+      for (const id of [RASTER, TEXT, BALLOON]) {
         const l = row('Layer', id);
         for (const o of all('select BlockData from Offscreen where LayerId=?', id)) {
           const key = dec.decode(o.BlockData), c = chunkOf(key);
@@ -237,6 +295,11 @@ const ClipExport = (() => {
       for (const o of all('select _PW_ID id, BlockData from Offscreen')) {
         const old = dec.decode(o.BlockData), key = newKey(), c = chunkOf(old);
         run('update Offscreen set BlockData=? where _PW_ID=?', enc.encode(key), o.id);
+        if (c) { c.data.set(ascii(key), 8); run('update ExternalChunk set ExternalID=? where ExternalID=?', key, old); }
+      }
+      for (const o of all('select MainId, VectorData from VectorObjectList')) {
+        const old = dec.decode(o.VectorData), key = newKey(), c = chunkOf(old);
+        run('update VectorObjectList set VectorData=? where MainId=?', enc.encode(key), o.MainId);
         if (c) { c.data.set(ascii(key), 8); run('update ExternalChunk set ExternalID=? where ExternalID=?', key, old); }
       }
       for (const l of all('select MainId from Layer')) update('Layer', l.MainId, { LayerUuid: crypto.randomUUID() });
@@ -296,6 +359,75 @@ async function clipTextLayer(o, name) {
     edge: o.kind === 'caption' ? { width: Math.max(2, (+o.strokeW || 4) * 2.2) / 2, color: clipColor(o.stroke || '#000') } : null,
   };
 }
+/* ---- 앱 말풍선 모양 → 편집 가능한 클립스튜디오 말풍선 (drawShape 와 같은 도형을 2차 베지어 점으로) ----
+   조각 = { a(시작), c(조절점), b(끝) }. 좌표는 말풍선 중심 기준 */
+const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+const straight = pts => pts.map((a, i) => { const b = pts[(i + 1) % pts.length]; return { a, c: mid(a, b), b }; });
+function ellipseSegments(rx, ry, n = 16) {
+  const step = Math.PI * 2 / n, at = (t, k = 1) => ({ x: Math.cos(t) * rx * k, y: Math.sin(t) * ry * k });
+  return Array.from({ length: n }, (_, i) => ({ a: at(i * step), c: at((i + 0.5) * step, 1 / Math.cos(step / 2)), b: at((i + 1) * step) }));
+}
+function roundRectSegments(rx, ry, r) {
+  const x = -rx, y = -ry, X = rx, Y = ry, P = (px, py) => ({ x: px, y: py });
+  const pts = [P(x + r, y), P(X - r, y), P(X, y + r), P(X, Y - r), P(X - r, Y), P(x + r, Y), P(x, Y - r), P(x, y + r)];
+  const corners = { 1: P(X, y), 3: P(X, Y), 5: P(x, Y), 7: P(x, y) };
+  return pts.map((a, i) => { const b = pts[(i + 1) % 8]; return { a, c: corners[i] || mid(a, b), b }; });
+}
+/* 생각 말풍선: 타원 + 둘레 원들의 바깥 윤곽을 각도별로 가장 먼 점으로 구한다 */
+function thoughtSegments(L) {
+  const base = Math.min(L.rx, L.ry);
+  const circles = Array.from({ length: 12 }, (_, i) => { const a = i / 12 * Math.PI * 2 + 0.2; return { x: Math.cos(a) * L.rx * 0.8, y: Math.sin(a) * L.ry * 0.78, r: base * (0.34 + 0.06 * Math.sin(i * 2.3)) }; });
+  return straight(Array.from({ length: 96 }, (_, i) => {
+    const t = i / 96 * Math.PI * 2, dx = Math.cos(t), dy = Math.sin(t);
+    let far = 1 / Math.hypot(dx / (L.rx * 0.9), dy / (L.ry * 0.88));
+    for (const c of circles) { const along = dx * c.x + dy * c.y, disc = c.r * c.r - (c.x * c.x + c.y * c.y) + along * along; if (disc >= 0) far = Math.max(far, along + Math.sqrt(disc)); }
+    return { x: dx * far, y: dy * far };
+  }));
+}
+/* 꼬리를 윤곽선에 합친다: 꼬리 방향 ±spread 구간을 잘라내고 그 두 끝에서 뾰족한 끝으로 잇는다 */
+function addTail(segs, L, tip, spread) {
+  const quad = (s, t) => ({ x: (1 - t) * (1 - t) * s.a.x + 2 * (1 - t) * t * s.c.x + t * t * s.b.x, y: (1 - t) * (1 - t) * s.a.y + 2 * (1 - t) * t * s.c.y + t * t * s.b.y });
+  const lerp = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+  const part = (s, t0, t1) => { const a = quad(s, t0), b = quad(s, t1), c = lerp(lerp(s.a, s.c, t0), lerp(s.c, s.b, t0), t1); return { a, c, b }; };
+  const wrapA = v => Math.atan2(Math.sin(v), Math.cos(v)), dir = Math.atan2(tip.y / L.ry, tip.x / L.rx);
+  const find = want => { let best = null; segs.forEach((s, i) => { for (let k = 0; k < 40; k++) { const p = quad(s, k / 40), d = Math.abs(wrapA(Math.atan2(p.y / L.ry, p.x / L.rx) - want)); if (!best || d < best.d) best = { i, t: k / 40, d }; } }); return best; };
+  const from = find(dir - spread), to = find(dir + spread), n = segs.length, out = [];
+  // 윤곽은 각도가 커지는 방향: to(꼬리 뒤) → … → from(꼬리 앞) 만 남긴다
+  if (to.i === from.i && to.t < from.t) out.push(part(segs[to.i], to.t, from.t));
+  else {
+    out.push(part(segs[to.i], to.t, 1));
+    for (let i = (to.i + 1) % n; i !== from.i; i = (i + 1) % n) out.push(segs[i]);
+    if (from.t > 0) out.push(part(segs[from.i], 0, from.t));
+  }
+  const A = out[out.length - 1].b, B = out[0].a, m = mid(A, tip);
+  out.push({ a: A, c: { x: m.x + (B.x - A.x) * 0.18, y: m.y + (B.y - A.y) * 0.18 }, b: tip }, { a: tip, c: mid(tip, B), b: B });
+  return out;
+}
+/* 편집 가능한 말풍선으로 옮길 수 있으면 물체 목록, 아니면(이미지 말풍선·집중 플래시·투명 채움) null → 이미지 레이어로 */
+function clipBalloon(o, L, tip) {
+  if (o.shapeImg && o.kind !== 'narration' && assets.has(o.shapeImg)) return null;
+  if (o.kind === 'flash' || (o.fillA ?? 1) < 0.5) return null;
+  const sw = +o.strokeW || 0, cx = o.x * W, cy = o.y * H;
+  const dotted = o.kind === 'whisper' && sw > 0; // 속삭임: 점선 브러시. 점이 흐려 보이지 않게 조금 굵게
+  const style = { line: clipColor(sw > 0 ? o.stroke || '#111' : o.fill), fill: clipColor(o.fill), width: dotted ? sw * 1.5 : sw, dotted };
+  const place = segs => ({ ...style, segments: segs.map(s => ({ x: cx + s.a.x, y: cy + s.a.y, cx: cx + s.c.x, cy: cy + s.c.y })) });
+  let segs, spread = 0.12;
+  if (o.kind === 'speech' || o.kind === 'whisper') segs = ellipseSegments(L.rx, L.ry);
+  else if (o.kind === 'narration') segs = roundRectSegments(L.rx, L.ry, 0.5);
+  else if (BOXY.includes(o.kind)) segs = roundRectSegments(L.rx, L.ry, Math.min(L.rx * 2, L.ry * 2) * (o.kind === 'rrect' ? 0.32 : 0.04));
+  else if (o.kind === 'wavy') segs = straight(Array.from({ length: 112 }, (_, i) => { const a = i / 112 * Math.PI * 2, r = 1 + 0.045 * Math.sin(a * 14); return { x: Math.cos(a) * L.rx * r, y: Math.sin(a) * L.ry * r }; }));
+  else if (o.kind === 'shout') { const seed = hash(o.id); segs = straight(Array.from({ length: 22 }, (_, i) => { const a = i / 22 * Math.PI * 2, r = i % 2 ? 0.92 : 1.16 + rnd(seed + i) * 0.14; return { x: Math.cos(a) * L.rx * r, y: Math.sin(a) * L.ry * r }; })); spread = 0.08; }
+  else if (o.kind === 'thought') segs = thoughtSegments(L);
+  else return null;
+  const objects = [];
+  if (tip && o.kind !== 'narration' && o.kind !== 'thought') segs = addTail(segs, L, tip, spread * (+o.tailW || 1));
+  objects.push(place(segs));
+  if (tip && o.kind === 'thought') { // 생각 꼬리: 작은 원 3개
+    const a = Math.atan2(tip.y / L.ry, tip.x / L.rx), ex = Math.cos(a) * L.rx, ey = Math.sin(a) * L.ry;
+    for (const [k, r] of [[0.3, 0.42], [0.6, 0.3], [0.88, 0.2]]) objects.push(place(ellipseSegments(o.size * r, o.size * r, 8).map(s => { const move = p => ({ x: p.x + ex + (tip.x - ex) * k, y: p.y + ey + (tip.y - ey) * k }); return { a: move(s.a), c: move(s.c), b: move(s.b) }; })));
+  }
+  return objects;
+}
 async function exportCutClip(p) {
   await loadFontsNow();
   for (const id of [curAsset(p), ...(p.layers || []).map(l => l.assetId), ...p.overlays.map(o => o.shapeImg)].filter(Boolean)) if (assets.has(id)) await waitImg(id);
@@ -313,8 +445,14 @@ async function exportCutClip(p) {
     if (batch.length > 1) raster('연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
     else {
       const o = batch[0], L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
-      const tip = o.tail && ['speech', 'thought', 'shout'].includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? { x: o.tail.x * W - x, y: o.tail.y * H - y } : null;
-      raster('말풍선 ' + n, g => { g.translate(x, y); drawShape(g, o, L, tip); });
+      const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? { x: o.tail.x * W - x, y: o.tail.y * H - y } : null;
+      const objects = o.kind === 'caption' ? null : clipBalloon(o, L, tip);
+      if (objects) {
+        layers.push({ type: 'balloon', name: '말풍선 ' + n, objects });
+        if (o.kind === 'narration' && (+o.strokeW || 0) > 0) raster('내레이션 안쪽 선 ' + n, g => { // 이중 테두리의 안쪽 선은 그림으로
+          g.translate(x, y); g.globalAlpha = 0.35; g.strokeStyle = o.stroke || '#111'; g.lineWidth = Math.max(1, o.strokeW * 0.6); g.strokeRect(-L.rx + 9, -L.ry + 9, L.rx * 2 - 18, L.ry * 2 - 18);
+        });
+      } else raster('말풍선 ' + n, g => { g.translate(x, y); drawShape(g, o, L, tip); });
     }
     for (let j = 0; j < batch.length; j++) {
       const t = await clipTextLayer(batch[j], '대사 ' + n + (batch.length > 1 ? '-' + (j + 1) : ''));
