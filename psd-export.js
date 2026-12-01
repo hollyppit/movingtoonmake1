@@ -124,10 +124,10 @@ async function psdPrepare(p) {
 }
 function psdOverlay(b, o, name, textOnly = false) {
   const L = layoutOv(b.ctx, o), x = o.x * W, y = o.y * H;
-  const tip = o.tail && ['speech', 'thought', 'shout'].includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? { x: o.tail.x * W - x, y: o.tail.y * H - y } : null;
-  if (!textOnly) b.raster(name + ' 말풍선', g => { g.translate(x, y); drawShape(g, o, L, tip); });
+  const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? rotateAbout({ x: o.tail.x * W - x, y: o.tail.y * H - y }, 0, 0, -ovRad(o)) : null;
+  if (!textOnly) b.raster(name + ' 말풍선', g => { g.translate(x, y); g.rotate(ovRad(o)); drawShape(g, o, L, tip); });
   const first = b.layers.length;
-  b.letters(name + ' 텍스트', g => { g.translate(x, y); drawText(g, o, L, Infinity); });
+  b.letters(name + ' 텍스트', g => { g.translate(x, y); g.rotate(ovRad(o)); drawText(g, o, L, Infinity); });
   if (o.kind === 'caption') {
     const c = psdCanvas(1, 1), cg = c.getContext('2d'); cg.fillStyle = o.stroke || '#000'; cg.fillRect(0, 0, 1, 1); const rgb = cg.getImageData(0, 0, 1, 1).data;
     const m = b.ctx.getTransform(), scale = Math.hypot(m.a, m.b);

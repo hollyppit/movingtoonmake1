@@ -119,8 +119,24 @@ const ClipExport = (() => {
       if (id === 63) { seti(0, width); seti(4, height); }
       if (id === 64) { const y0 = d.getInt32(4, true); [0, y0, width * 100, y0, width * 100, y0 + height * 100, 0, y0 + height * 100].forEach((v, k) => seti(k * 4, v)); }
       if (id === 50) set(0, cacheId);                                     // 미리 그려 둔 글자 그림(Offscreen 번호)
+      if (spec.turn) { // 회전(f.clip 분석): 42번은 회전 전 상자(중심 = 보이는 중심) 그대로, 58 = (180+시계각)×10, 64 = 원점 기준으로 돌린 네 꼭짓점, 72 = 글자 그림 위치
+        if (id === 58) set(0, Math.round((180 + spec.turn.deg) * 10));
+        if (id === 64) spec.turn.quad.forEach((v, k) => seti(k * 4, Math.round(v * 100)));
+        if (id === 72) { seti(0, -spec.turn.at.x); seti(4, -spec.turn.at.y); }
+      }
     }
     return [buildRecords(main, false), buildRecords(add, true)];
+  }
+  /* 회전한 글자: 꼭짓점과 돌린 글자 그림을 만든다. y0 = 상자 위 여백(틀의 64번 값). 원점 기준 좌표 */
+  function turnText(layer, y0) {
+    const a = layer.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), { width, height } = layer.box;
+    const corners = [[0, y0], [width, y0], [width, y0 + height], [0, y0 + height]].map(([x, y]) => [x * c - y * s, x * s + y * c]);
+    const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+    const at = { x: Math.floor(Math.min(...xs)) - 4, y: Math.floor(Math.min(...ys)) - 4 };
+    const cache = document.createElement('canvas'); cache.width = Math.ceil(Math.max(...xs)) - at.x + 5; cache.height = Math.ceil(Math.max(...ys)) - at.y + 5;
+    const g = cache.getContext('2d'); g.translate(-at.x, -at.y); g.rotate(a); g.imageSmoothingQuality = 'high';
+    g.drawImage(layer.cache, 0, y0); // 회전 전 글자 그림의 왼쪽 위는 (0, y0)
+    return { deg: layer.rot, quad: corners.flat(), at, cache };
   }
   function effectInfo(base, width, color) { // 경계 효과(테두리): 두께(double)와 색
     const a = base.slice(), p = indexOf(a, utf16be('EffectEdge')) + 20, d = view(a);
@@ -303,10 +319,12 @@ const ClipExport = (() => {
         } else {
           const { L, MM, extra } = cloneLayer(textTpl, textCacheTpl);
           await fillMips(MM, null);
-          const cache = row('Offscreen', extra), bm = await bitmapChunk(dec.decode(cache.BlockData), layer.cache);
+          const turn = layer.rot ? turnText(layer, view(parseRecords(textTpl.TextLayerAttributes, 0).find(r => r[0] === 64)[1]).getInt32(4, true) / 100) : null;
+          const picture = turn ? turn.cache : layer.cache;
+          const cache = row('Offscreen', extra), bm = await bitmapChunk(dec.decode(cache.BlockData), picture);
           putChunk(dec.decode(cache.BlockData), bm.data);
-          update('Offscreen', extra, { Attribute: offscreenAttr(cache.Attribute, layer.cache.width, layer.cache.height, bm.sizes) });
-          const [attrs, addAttrs] = textAttributes(textTpl, layer, extra);
+          update('Offscreen', extra, { Attribute: offscreenAttr(cache.Attribute, picture.width, picture.height, bm.sizes) });
+          const [attrs, addAttrs] = textAttributes(textTpl, { ...layer, turn }, extra);
           const values = { LayerName: layer.name, TextLayerString: enc.encode(layer.text), TextLayerAttributes: attrs, TextLayerAddAttributesV01: addAttrs };
           for (const k of Object.keys(textTpl)) if (/Effect/.test(k)) values[k] = layer.edge ? textTpl[k] : null;
           if (layer.edge) values.LayerEffectInfo = effectInfo(textTpl.LayerEffectInfo, layer.edge.width, layer.edge.color);
@@ -387,7 +405,7 @@ function clipColor(value) {
   return Array.from(g.getImageData(0, 0, 1, 1).data.slice(0, 3));
 }
 /* 가운데 정렬 글자 레이어. 좌표·크기는 결과 캔버스(px) 기준 */
-async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, dpi = 300 }) {
+async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, dpi = 300, rot = 0 }) {
   const css = `${f.weight} ${px}px ${f.css}`;
   await document.fonts.load(css, lines.join('')).catch(() => {});
   const probe = document.createElement('canvas').getContext('2d'); probe.font = css;
@@ -398,7 +416,7 @@ async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, 
   list.forEach((s, i) => g.fillText(s, width / 2, pitch * (i + 0.5)));
   return {
     type: 'text', name: name + ' · ' + list.join(' ').slice(0, 24), text: list.join('\r\n'), font: f.font,
-    pt: px * 72 / dpi, color, cache,
+    pt: px * 72 / dpi, color, cache, rot,
     box: { left: Math.round(cx - width / 2), top: Math.round(cy - height / 2), width, height }, edge,
   };
 }
@@ -406,9 +424,10 @@ async function clipText({ name, lines, font: f, px, color, cx, cy, edge = null, 
 async function clipTextLayer(o, name, tf = { x: 0, y: 0, s: 1 }, dpi = 300) {
   if (!(o.text || '').trim()) return null;
   const L = layoutOv(document.createElement('canvas').getContext('2d'), o);
+  const down = o.size * 0.04, a = ovRad(o); // 앱은 글을 중심에서 살짝 아래에 그린다(회전하면 그 방향도 함께 돈다)
   return clipText({
-    name, lines: L.lines, font: clipFont(o), px: o.size * tf.s, color: clipColor(o.color), dpi,
-    cx: tf.x + o.x * W * tf.s, cy: tf.y + (o.y * H + o.size * 0.04) * tf.s,
+    name, lines: L.lines, font: clipFont(o), px: o.size * tf.s, color: clipColor(o.color), dpi, rot: +o.rot || 0,
+    cx: tf.x + (o.x * W - Math.sin(a) * down) * tf.s, cy: tf.y + (o.y * H + Math.cos(a) * down) * tf.s,
     edge: o.kind === 'caption' ? { width: Math.max(2, (+o.strokeW || 4) * 2.2) / 2 * tf.s, color: clipColor(o.stroke || '#000') } : null,
   });
 }
@@ -463,7 +482,8 @@ function clipBalloon(o, L, tip) {
   const sw = +o.strokeW || 0, cx = o.x * W, cy = o.y * H;
   const dotted = o.kind === 'whisper' && sw > 0; // 속삭임: 점선 브러시. 점이 흐려 보이지 않게 조금 굵게
   const style = { line: clipColor(sw > 0 ? o.stroke || '#111' : o.fill), fill: clipColor(o.fill), width: dotted ? sw * 1.5 : sw, dotted };
-  const place = segs => ({ ...style, segments: segs.map(s => ({ x: cx + s.a.x, y: cy + s.a.y, cx: cx + s.c.x, cy: cy + s.c.y })) });
+  const turn = q => rotateAbout({ x: cx + q.x, y: cy + q.y }, cx, cy, ovRad(o)); // 회전한 말풍선은 점을 돌려서
+  const place = segs => ({ ...style, segments: segs.map(s => { const a = turn(s.a), c = turn(s.c); return { x: a.x, y: a.y, cx: c.x, cy: c.y }; }) });
   let segs, spread = 0.12;
   if (o.kind === 'speech' || o.kind === 'whisper') segs = ellipseSegments(L.rx, L.ry);
   else if (o.kind === 'narration') segs = roundRectSegments(L.rx, L.ry, 0.5);
@@ -490,15 +510,15 @@ async function clipOverlayLayers(overlays, tf, size, dpi, label = '', count = { 
     if (batch.length > 1) raster(label + '연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
     else {
       const o = batch[0], L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
-      const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? { x: o.tail.x * W - x, y: o.tail.y * H - y } : null;
+      const tip = o.tail && ROUNDK.includes(o.kind) && !(o.shapeImg && assets.has(o.shapeImg)) ? rotateAbout({ x: o.tail.x * W - x, y: o.tail.y * H - y }, 0, 0, -ovRad(o)) : null; // 회전 전 좌표
       const objects = o.kind === 'caption' ? null : clipBalloon(o, L, tip);
       if (objects) {
         const px = v => tf.x + v * tf.s, py = v => tf.y + v * tf.s;
         layers.push({ type: 'balloon', name: label + '말풍선 ' + n, objects: objects.map(b => ({ ...b, width: b.width * tf.s, segments: b.segments.map(q => ({ x: px(q.x), y: py(q.y), cx: px(q.cx), cy: py(q.cy) })) })) });
         if (o.kind === 'narration' && (+o.strokeW || 0) > 0) raster(label + '내레이션 안쪽 선 ' + n, g => { // 이중 테두리의 안쪽 선은 그림으로
-          g.translate(x, y); g.globalAlpha = 0.35; g.strokeStyle = o.stroke || '#111'; g.lineWidth = Math.max(1, o.strokeW * 0.6); g.strokeRect(-L.rx + 9, -L.ry + 9, L.rx * 2 - 18, L.ry * 2 - 18);
+          g.translate(x, y); g.rotate(ovRad(o)); g.globalAlpha = 0.35; g.strokeStyle = o.stroke || '#111'; g.lineWidth = Math.max(1, o.strokeW * 0.6); g.strokeRect(-L.rx + 9, -L.ry + 9, L.rx * 2 - 18, L.ry * 2 - 18);
         });
-      } else if (o.kind !== 'caption') raster(label + '말풍선 ' + n, g => { g.translate(x, y); drawShape(g, o, L, tip); });
+      } else if (o.kind !== 'caption') raster(label + '말풍선 ' + n, g => { g.translate(x, y); g.rotate(ovRad(o)); drawShape(g, o, L, tip); });
     }
     for (let j = 0; j < batch.length; j++) {
       const t = await clipTextLayer(batch[j], label + '대사 ' + n + (batch.length > 1 ? '-' + (j + 1) : ''), tf, dpi);
