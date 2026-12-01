@@ -113,6 +113,7 @@ const ClipExport = (() => {
       if (id === 31) rec[1] = enc.encode(spec.font[0]);
       if (id === 57) rec[1] = fontList(spec.font[0], spec.font[1]);
       if (id === 32) set(0, Math.round(spec.pt * 100));                  // 글자 크기(pt ×100)
+      if (id === 44) set(0, Math.round((spec.dpi || 300) * 1000 / 72));  // 1pt 가 몇 px 인지(×1000). 틀 값은 300dpi 라서, 다른 해상도에서 글자를 고치면 크기가 변했다
       if (id === 34) spec.color.forEach((c, k) => set(k * 4, c * 0x01010101));
       const { left, top, width, height } = spec.box;
       if (id === 42) [left, top, left + width, top + height].forEach((v, k) => seti(k * 4, v));
@@ -330,7 +331,7 @@ const ClipExport = (() => {
           const cache = row('Offscreen', extra), bm = await bitmapChunk(dec.decode(cache.BlockData), picture);
           putChunk(dec.decode(cache.BlockData), bm.data);
           update('Offscreen', extra, { Attribute: offscreenAttr(cache.Attribute, picture.width, picture.height, bm.sizes) });
-          const [attrs, addAttrs] = textAttributes(textTpl, { ...layer, turn }, extra);
+          const [attrs, addAttrs] = textAttributes(textTpl, { ...layer, turn, dpi }, extra);
           const values = { LayerName: layer.name, TextLayerString: enc.encode(layer.text), TextLayerAttributes: attrs, TextLayerAddAttributesV01: addAttrs };
           for (const k of Object.keys(textTpl)) if (/Effect/.test(k)) values[k] = layer.edge ? textTpl[k] : null;
           if (layer.edge) values.LayerEffectInfo = effectInfo(textTpl.LayerEffectInfo, layer.edge.width, layer.edge.color);
