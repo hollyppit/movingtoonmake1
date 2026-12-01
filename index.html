@@ -5757,7 +5757,9 @@ function newLayer(assetId, name) {
 }
 function layerGeom(l) {
   const img = layerImg(l), iw = img && (img.naturalWidth || img.width), ratio = iw ? (img.naturalHeight || img.height) / iw : l.draw ? H / W : 1;
-  const w = clamp(+l.w || 0.5, 0.02, 3) * W, h = w * ratio, cx = (+l.x) * W, cy = (+l.y) * H, a = (+l.rot || 0) * Math.PI / 180;
+  // 손그림은 그릴 때의 화면 크기를 갖고 있다. 컷 크기를 바꾸면 컷 그림처럼 화면을 덮도록 맞춰야 선이 그림에서 어긋나지 않는다
+  const cover = l.draw && iw ? Math.max(1, H / (W * ratio)) : 1;
+  const w = clamp(+l.w || 0.5, 0.02, 3) * W * cover, h = w * ratio, cx = (+l.x) * W, cy = (+l.y) * H, a = (+l.rot || 0) * Math.PI / 180;
   return { w, h, cx, cy, a, ready: !!img };
 }
 function layerCorners(l) {
