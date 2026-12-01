@@ -535,7 +535,7 @@ function clipArtLayers(p, size, place, label = '') {
   const raster = (name, draw) => ({ type: 'raster', name, make: () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; const g = c.getContext('2d'); place(g); draw(g); return c; } });
   return [
     raster(label + '컷 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false })),
-    ...(p.layers || []).filter(l => l.vis).map((l, i) => raster(label + (l.ink ? '효과음 ' : '이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true }))),
+    ...(p.layers || []).filter(l => l.vis).map((l, i) => raster(label + (l.draw ? '손그림 ' : l.ink ? '효과음 ' : '이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true }))),
   ];
 }
 /* 컷의 이미지·말풍선·글자를 앱의 겹침 순서(아래 → 위)대로. 말풍선과 대사는 따로 된 레이어가 된다 */

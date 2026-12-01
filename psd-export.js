@@ -143,7 +143,7 @@ function psdOverlayList(b,list,name='',from=0) {
   });
   return batches.length;
 }
-const psdLayer = (b, l, i, name) => { if (l.vis) b.raster(name + (l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); };
+const psdLayer = (b, l, i, name) => { if (l.vis) b.raster(name + (l.draw ? ' 손그림 ' : l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); };
 /* 컷의 이미지·말풍선·글자를 앱의 겹침 순서(아래 → 위)대로 PSD 레이어로 */
 function psdCutStack(b, p, name) {
   b.raster(name + ' 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false }));
@@ -152,7 +152,7 @@ function psdCutStack(b, p, name) {
 }
 function psdCut(b, p, name) {
   b.raster(name + ' 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false }));
-  (p.layers || []).forEach((l, i) => { if (l.vis) b.raster(name + (l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); });
+  (p.layers || []).forEach((l, i) => { if (l.vis) b.raster(name + (l.draw ? ' 손그림 ' : l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); });
 }
 async function exportCutPsd(p) {
   await psdPrepare(p); const b = psdBuilder(W, H); psdCutStack(b, p, '컷');

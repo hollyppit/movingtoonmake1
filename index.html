@@ -308,11 +308,17 @@ pre { white-space: pre-wrap; word-break: break-all; font-size: .72rem; backgroun
 .otl .ph { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cinnabar); pointer-events: none; z-index: 3; }
 .otl .ph b { position: absolute; top: 0; left: -5px; width: 12px; height: 10px; background: var(--cinnabar); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .otl .tip { position: absolute; top: 20px; transform: translateX(-50%); background: #0F1E36; color: #fff; font-size: .7rem; padding: 2px 8px; border-radius: 3px; white-space: nowrap; pointer-events: none; z-index: 4; }
-.toolbar { position: absolute; left: 6px; top: 6px; z-index: 8; display: flex; flex-direction: column; gap: 3px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px; }
+.toolbar { position: absolute; left: 6px; top: 6px; z-index: 8; display: grid; grid-template-columns: 36px 36px; gap: 3px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px; max-height: calc(100% - 12px); overflow-y: auto; align-content: start; }
 .toolbar button { width: 36px; height: 36px; border: 1px solid transparent; border-radius: 4px; background: none; cursor: pointer; font-size: 1rem; color: var(--ink); position: relative; padding: 0; }
 .toolbar button small { position: absolute; right: 2px; bottom: 0; font-size: .55rem; color: var(--ink-3); }
 .toolbar button[aria-pressed=true] { border-color: #3A64B8; background: rgba(58, 100, 184, .14); }
-.toolbar select { width: 76px; font-size: .72rem; padding: 2px; }
+.toolbar select { grid-column: 1 / -1; width: 75px; font-size: .72rem; padding: 2px; }
+.toolbar select[hidden] { display: none; }
+#paintOpts { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; width: 75px; font-size: .68rem; color: var(--ink-3); }
+#paintOpts[hidden] { display: none; }
+#paintOpts input { width: 100%; margin: 0; }
+#paintOpts input[type=color] { height: 26px; padding: 0 2px; border: 1px solid var(--line-2); background: none; cursor: pointer; }
+#paintRing { position: absolute; z-index: 7; pointer-events: none; border: 1px solid #111; box-shadow: 0 0 0 1px #fff; border-radius: 50%; transform: translate(-50%, -50%); }
 .xform { position: fixed; margin: 0; right: 24px; top: 90px; left: auto; width: 230px; z-index: 30; padding: 10px 12px; }
 .xform label { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 6px; font-size: .78rem; margin-bottom: 4px; }
 .llist { display: grid; gap: 4px; }
@@ -672,7 +678,7 @@ dialog label.ci-row > button { flex: none; width: auto; }
   </aside>
 
   <main class="col center">
-    <div class="stage-wrap" id="stageWrap"><div class="toolbar" id="stageToolbar" role="toolbar" aria-label="편집 도구"><button type="button" data-tool="select" aria-pressed="true" title="선택 (V) · Ctrl+클릭: 그 자리의 맨 앞 것 선택">➤<small>V</small></button><button type="button" data-tool="text" aria-pressed="false" title="글자 (T) · 누른 곳에 바로 입력">T<small>T</small></button><button type="button" data-tool="balloon" aria-pressed="false" title="말풍선 (O) · 끌어서 크기를 정해 그리기">💬<small>O</small></button><button type="button" id="toolXform" title="변형: 위치·크기·각도를 숫자로 (F)">⤡<small>F</small></button><select id="toolKind" aria-label="말풍선 모양" hidden><option value="speech">동그란</option><option value="rrect">둥근 사각</option><option value="rect">사각</option><option value="shout">외침</option><option value="thought">생각</option><option value="wavy">물결</option><option value="whisper">속삭임</option><option value="narration">나레이션</option></select></div><button type="button" class="stage-nav prev" id="navPrevSide" aria-label="이전 컷" title="이전 컷 (← 또는 PageUp)">‹</button><canvas id="stage" width="1080" height="1920" aria-label="무빙툰 미리보기"></canvas><button type="button" class="stage-nav next" id="navNextSide" aria-label="다음 컷" title="다음 컷 (→ 또는 PageDown)">›</button></div>
+    <div class="stage-wrap" id="stageWrap"><div class="toolbar" id="stageToolbar" role="toolbar" aria-label="편집 도구"><button type="button" data-tool="select" aria-pressed="true" title="선택 (V) · Ctrl+클릭: 그 자리의 맨 앞 것 선택">➤<small>V</small></button><button type="button" data-tool="text" aria-pressed="false" title="글자 (T) · 누른 곳에 바로 입력">T<small>T</small></button><button type="button" data-tool="balloon" aria-pressed="false" title="말풍선 (O) · 끌어서 크기를 정해 그리기">💬<small>O</small></button><button type="button" data-tool="pen" aria-pressed="false" title="펜 (P) · 또렷한 선">✒<small>P</small></button><button type="button" data-tool="brush" aria-pressed="false" title="브러시 (B) · 가장자리가 부드러운 붓">🖌<small>B</small></button><button type="button" data-tool="eraser" aria-pressed="false" title="지우개 (E) · 그림 레이어에 그린 것만 지웁니다">🧽<small>E</small></button><button type="button" id="toolXform" title="변형: 위치·크기·각도를 숫자로 (F · 전체 화면에서는 Ctrl+T)">⤡<small>F</small></button><button type="button" id="toolFull" aria-pressed="false" title="전체 화면 — 크롬·엣지에서는 Ctrl+T를 변형 단축키로 씁니다">⛶</button><select id="toolKind" aria-label="말풍선 모양" hidden><option value="speech">동그란</option><option value="rrect">둥근 사각</option><option value="rect">사각</option><option value="shout">외침</option><option value="thought">생각</option><option value="wavy">물결</option><option value="whisper">속삭임</option><option value="narration">나레이션</option></select><div id="paintOpts" hidden><input type="color" id="ptColor" aria-label="색" title="색 · Alt+클릭으로 화면에서 따오기"><label>굵기 <b id="ptSizeV"></b><input type="range" id="ptSize" min="1" max="200" step="1"></label><label>진하기 <b id="ptAlphaV"></b><input type="range" id="ptAlpha" min="5" max="100" step="5"></label></div></div><button type="button" class="stage-nav prev" id="navPrevSide" aria-label="이전 컷" title="이전 컷 (← 또는 PageUp)">‹</button><canvas id="stage" width="1080" height="1920" aria-label="무빙툰 미리보기"></canvas><button type="button" class="stage-nav next" id="navNextSide" aria-label="다음 컷" title="다음 컷 (→ 또는 PageDown)">›</button></div>
     <div class="transport">
       <div class="cutnav" role="group" aria-label="컷 이동"><button type="button" class="b ghost sm" id="navPrev" title="이전 컷 (← 또는 PageUp)">◀ 이전</button><span class="cutpos" id="cutPos" aria-live="polite">컷 1 / 1</span><button type="button" class="b ghost sm" id="navNext" title="다음 컷 (→ 또는 PageDown)">다음 ▶</button></div>
       <button type="button" class="b sm" id="playPanel">▶ 이 컷</button>
@@ -693,9 +699,9 @@ dialog label.ci-row > button { flex: none; width: auto; }
 
   <aside class="col right" aria-label="편집">
     <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="layer">레이어</button>
       <button type="button" role="tab" data-tab="img">이미지</button>
       <button type="button" role="tab" data-tab="fix">후보정</button>
-      <button type="button" role="tab" data-tab="layer">레이어</button>
       <button type="button" role="tab" data-tab="text">말풍선</button>
       <button type="button" role="tab" data-tab="video">영상화</button>
       <button type="button" role="tab" data-tab="audio" title="대사 음성·효과음·배경음악 — 이 컷 소리와 전체 믹서">소리</button>
@@ -1329,8 +1335,8 @@ const DB = {
 };
 
 const assets = new Map(); // id -> { blob, url, img, ready, video, vready }
-async function addAsset(blob) {
-  const id = 'a_' + uid();
+async function addAsset(blob, prefix = 'a_') {
+  const id = prefix + uid();
   assets.set(id, { blob, url: URL.createObjectURL(blob) });
   try { await DB.put('assets', id, blob); } catch (e) { toast('저장 공간이 부족해 파일을 보관하지 못했습니다. 백업 파일로 저장하세요.'); }
   return id;
@@ -1384,7 +1390,7 @@ function referencedIds() {
   (P.audio || []).forEach(t => ids.add(t.assetId));
   (P.bubbles || []).forEach(b => ids.add(b.id));
   (P.fonts || []).forEach(f => ids.add(f.id));
-  P.panels.forEach(p => (p.layers || []).forEach(l => ids.add(l.assetId)));
+  P.panels.forEach(p => (p.layers || []).forEach(l => l.assetId && ids.add(l.assetId)));
   P.panels.forEach(p => p.overlays.forEach(o => o.shapeImg && ids.add(o.shapeImg)));
   if (P.print) [...(P.print.pages || []).flatMap(pg => pg.panels || []), ...(P.print.cover?.items || [])].forEach(x => x.assetId && ids.add(x.assetId)); // 인쇄 배치에 넣은 이미지 (복사해 둔 이미지가 같은 파일을 함께 쓴다)
   if (makeClip) [makeClip.item.assetId, makeClip.item.shapeImg, makeClip.item.voice?.assetId].filter(Boolean).forEach(id => ids.add(id));
@@ -1392,6 +1398,7 @@ function referencedIds() {
 }
 function dropAssetIfUnused(id) {
   if (!id || referencedIds().has(id)) return;
+  if (id.startsWith('d_') && HIST.stack.some(j => j.includes(id))) return; // 손그림은 되돌리기 기록에 남아 있는 동안 지우지 않는다
   const a = assets.get(id); if (a) { URL.revokeObjectURL(a.url); assets.delete(id); }
   AE.bufs.delete(id); delete P.keys[id]; delete P.keys[id + ':api'];
   DB.del('assets', id).catch(() => {});
@@ -1484,7 +1491,8 @@ function histSnap(json = projJSON()) {
   HIST.idx = HIST.stack.length - 1; updateHistoryButtons();
 }
 function histGo(d) {
-  if (exporting) return;
+  if (exporting || PT.cur) return;
+  if (PT.pending) { PT.chain.then(() => histGo(d)); return; } // 방금 그은 획이 저장된 뒤에 되돌린다
   const had = HIST.owner === P; if (HIST.dirty || !had) histSnap(); HIST.dirty = false; // 아직 저장 대기 중인 변경도 기록에 넣고 시작한다
   if (!had) return toast('되돌릴 내용이 없습니다');
   const to = HIST.idx + d;
@@ -4624,7 +4632,7 @@ function drawEditing() {
     const v = getVideo(curClip(p).assetId);
     if (v) { v.pause(); const target = Math.min(lt, Math.max(0, (v.duration || 1) - 0.05)); if (Math.abs(v.currentTime - target) > 0.05) v.currentTime = target; }
   }
-  drawPanel(cx, p, lt, { editing: true, noMotion: baseSel() });
+  drawPanel(cx, p, lt, { editing: true, noMotion: baseSel() || isPaint() }); // 그리는 동안에는 카메라 움직임을 멈춰야 선이 그림에 맞는다
   const o = selOverlay();
   if (o && o._box) {
     cx.save(); cx.setLineDash([12, 8]); cx.strokeStyle = '#7F9FDB'; cx.lineWidth = 3;
@@ -4639,7 +4647,7 @@ function drawEditing() {
     if (o._tip) { cx.fillStyle = '#7F9FDB'; cx.beginPath(); cx.arc(o._tip.x, o._tip.y, 17, 0, Math.PI * 2); cx.fill(); cx.strokeStyle = '#14100A'; cx.lineWidth = 3; cx.stroke(); }
     cx.restore();
   }
-  const sl_ = selLayerObj(); if (sl_ && getImg(sl_.assetId)) drawLayerSelection(cx, sl_);
+  const sl_ = selLayerObj(); if (sl_ && !isPaint() && layerImg(sl_)) drawLayerSelection(cx, sl_);
   if (baseSel()) drawBaseSelection(cx, p);
   if (drag && drag.mode === 'draft') { // 말풍선을 끌어 그리는 중
     const r = draftRect(drag); cx.save(); cx.setLineDash([12, 8]); cx.strokeStyle = '#3A64B8'; cx.lineWidth = 3; cx.beginPath();
@@ -5524,7 +5532,7 @@ function drawTimeline(p, view) {
         return { icon: !audible ? '🔇 ' : voiceStale(o) ? '⚠ ' : '🔊 ', html: '<span class="vo' + (audible ? '' : ' mute') + (over ? ' over' : '') + '" style="width:' + (w * 100).toFixed(2) + '%"></span>', tip: ` · 음성 ${(o.voice.dur || 0).toFixed(1)}초${audible ? '' : ' (음소거)'}${over ? ' · 컷보다 김' : ''}${emoOn(o) ? ' · 🎭 ' + (o.emo.emotion || '') : ''}` };
       })() : null;
       return '<div class="row-t"><div class="bar-t ' + (o.id === selOv || o.id === selLayer ? 'on' : '') + (open ? ' open' : '') + '" data-id="' + o.id + '" style="left:' + pct(st) + ';width:' + ((en - st) / V * 100).toFixed(3) + '%;--c:' + c + '" title="' + esc((o.text || '') + (vo ? vo.tip : '')) + '">' +
-        '<span class="grip l"></span>' + (vo ? '<span class="vmute" role="button" title="' + (o.voice.mute ? '이 대사 음성 다시 켜기' : '이 대사 음성 음소거') + '" aria-label="' + (o.voice.mute ? '음소거 풀기' : '음소거') + '">' + (o.voice.mute ? '🔇' : '🔊') + '</span>' : '') + '<span class="lab">' + (o.timeLock && o.kind !== 'layer' ? '📌' : '') + (vo && vo.icon.startsWith('⚠') ? '⚠ ' : '') + esc(o.kind === 'layer' ? (o.ink ? '✏ 효과음 ' : '이미지 ') + (o.name || '') : KINDS[o.kind] + (o.speaker && o.speaker !== 'base' ? ' · ' + speakerOf(o).label : '') + ' ' + (o.text || '')) + '</span><span class="grip r"></span>' + (vo ? vo.html : '') + '</div></div>';
+        '<span class="grip l"></span>' + (vo ? '<span class="vmute" role="button" title="' + (o.voice.mute ? '이 대사 음성 다시 켜기' : '이 대사 음성 음소거') + '" aria-label="' + (o.voice.mute ? '음소거 풀기' : '음소거') + '">' + (o.voice.mute ? '🔇' : '🔊') + '</span>' : '') + '<span class="lab">' + (o.timeLock && o.kind !== 'layer' ? '📌' : '') + (vo && vo.icon.startsWith('⚠') ? '⚠ ' : '') + esc(o.kind === 'layer' ? (o.draw ? '🖌 손그림 ' : o.ink ? '✏ 효과음 ' : '이미지 ') + (o.name || '') : KINDS[o.kind] + (o.speaker && o.speaker !== 'base' ? ' · ' + speakerOf(o).label : '') + ' ' + (o.text || '')) + '</span><span class="grip r"></span>' + (vo ? vo.html : '') + '</div></div>';
     }).join('') +
     cutTracks(p).map(({ t, st, en, cutL, cutR }) => {
       const g = trackGroup(t), here = cutLvl(p, g) > 0 && trkCutLvl(p, t.id) > 0, on = !t.mute && lvl(mixOf()[g]) > 0 && monOf()[g] && here, cm = trkCutOf(p, t.id).mute;
@@ -5706,6 +5714,14 @@ async function genBubble(p, o) {
 const LAYER_ANIMS = { none: '없음', fade: '페이드', pop: '팝', slideUp: '아래에서 올라옴', slideDown: '위에서 내려옴', slideLeft: '오른쪽에서 들어옴', slideRight: '왼쪽에서 들어옴', shake: '흔들림(충격)', pulse: '두근거림' };
 const LAYER_OUTS = { fade: '페이드', pop: '작아지며', none: '즉시' };
 let selLayer = null;
+/* 손그림 레이어(l.draw): 획을 긋는 동안과 저장이 끝나기 전에는 작업 캔버스를 그대로 보여 준다 */
+const PT = { buf: new Map(), cur: null, pending: 0, chain: Promise.resolve(), made: new Set() };
+function paintView(l) {
+  const b = l.draw && PT.buf.get(l.id); if (!b) return null;
+  if (PT.cur && PT.cur.l === l) return PT.cur.view;
+  return b.pending || b.assetId === l.assetId ? b.canvas : null;
+}
+const layerImg = l => paintView(l) || getImg(l.assetId);
 const selLayerObj = () => (selOverlay() ? null : (selPanel()?.layers || []).find(l => l.id === selLayer) || null);
 const tlItems = p => [...(p.layers || []), ...p.overlays];
 
@@ -5713,7 +5729,7 @@ function newLayer(assetId, name) {
   return { id: uid(), kind: 'layer', assetId, name: name || '이미지', vis: true, x: 0.5, y: 0.5, w: 0.6, rot: 0, op: 1, flip: false, start: 0, dur: 0, anim: 'none', out: 'fade' };
 }
 function layerGeom(l) {
-  const img = getImg(l.assetId), ratio = img && img.naturalWidth ? img.naturalHeight / img.naturalWidth : 1;
+  const img = layerImg(l), iw = img && (img.naturalWidth || img.width), ratio = iw ? (img.naturalHeight || img.height) / iw : l.draw ? H / W : 1;
   const w = clamp(+l.w || 0.5, 0.02, 3) * W, h = w * ratio, cx = (+l.x) * W, cy = (+l.y) * H, a = (+l.rot || 0) * Math.PI / 180;
   return { w, h, cx, cy, a, ready: !!img };
 }
@@ -5746,7 +5762,7 @@ function layerState(l, lt, forced) {
 }
 function drawLayer(ctx, l, lt, opt = {}) {
   if (!l.vis && !opt.selected) return;
-  const img = getImg(l.assetId); if (!img) return;
+  const img = layerImg(l); if (!img) return;
   const g = layerGeom(l);
   const st = layerState(l, lt, opt.still || opt.selected);
   if (!st) return;
@@ -5760,13 +5776,22 @@ function drawLayer(ctx, l, lt, opt = {}) {
 function hitLayer(p, pt, lt) {
   const list = p.layers || [];
   for (let i = list.length - 1; i >= 0; i--) {
-    const l = list[i]; if (!l.vis || !getImg(l.assetId)) continue;
+    const l = list[i]; if (!l.vis || !layerImg(l)) continue;
     if (!layerState(l, lt, l.id === selLayer)) continue;
     const g = layerGeom(l), c = Math.cos(-g.a), s = Math.sin(-g.a), dx = pt.x - g.cx, dy = pt.y - g.cy;
     const lx = dx * c - dy * s, ly = dx * s + dy * c;
-    if (Math.abs(lx) <= g.w / 2 && Math.abs(ly) <= g.h / 2) return l;
+    if (Math.abs(lx) <= g.w / 2 && Math.abs(ly) <= g.h / 2 && (!l.draw || inkAt(l, g, lx, ly))) return l;
   }
   return null;
+}
+/* 손그림 레이어는 화면 전체 크기라서, 실제로 칠해진 곳 근처를 눌렀을 때만 잡는다 */
+let inkProbe = null;
+function inkAt(l, g, lx, ly) {
+  const img = layerImg(l), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, n = 16;
+  if (!inkProbe) { inkProbe = document.createElement('canvas'); inkProbe.width = inkProbe.height = n; }
+  const x = inkProbe.getContext('2d', { willReadFrequently: true }), u = ((l.flip ? -lx : lx) / g.w + 0.5) * iw, v = (ly / g.h + 0.5) * ih;
+  x.clearRect(0, 0, n, n); x.drawImage(img, u - n / 2, v - n / 2, n, n, 0, 0, n, n);
+  return x.getImageData(0, 0, n, n).data.some((a, i) => i % 4 === 3 && a > 20);
 }
 function layerRotHandle(l) { const g = layerGeom(l), d = g.h / 2 + 70; return { k: 'rot', x: g.cx + Math.sin(g.a) * d, y: g.cy - Math.cos(g.a) * d }; }
 function hitLayerHandle(l, pt) { return [...layerCorners(l), layerRotHandle(l)].find(h => Math.hypot(pt.x - h.x, pt.y - h.y) < 44) || null; }
@@ -5783,7 +5808,7 @@ function drawLayerSelection(ctx, l) {
 /* ---- 레이어 탭 ---- */
 /* 목록 한 줄에 보일 종류·이름 */
 function stackLabel({ kind, obj }) {
-  if (kind === 'layer') return { type: obj.ink ? '그림' : '이미지', icon: obj.ink ? '✏️' : '', name: obj.name || '이미지' };
+  if (kind === 'layer') return { type: obj.draw ? '손그림' : obj.ink ? '그림' : '이미지', icon: obj.draw ? '🖌' : obj.ink ? '✏️' : '', name: obj.name || '이미지' };
   const text = (obj.text || '').replace(/\s+/g, ' ').trim();
   const type = obj.kind === 'caption' ? '글자' : obj.kind === 'narration' ? '나레이션' : '말풍선';
   return { type: type + (obj.bubbleGroup ? ' · 연결' : ''), icon: obj.kind === 'caption' ? '🔤' : obj.kind === 'narration' ? '▭' : '💬', name: text || KINDS[obj.kind] || type };
@@ -5794,7 +5819,7 @@ function tabLayer(p) {
     const x = item.obj, info = stackLabel(item), at = items.length - 1 - i, on = item.kind === 'layer' ? x.id === selLayer && !o : x.id === selOv, shown = item.kind === 'layer' ? x.vis : ovShown(x);
     return '<div class="ll' + (on ? ' on' : '') + (shown ? '' : ' off') + '" data-sid="' + x.id + '" draggable="true">' +
       '<span class="grip" aria-hidden="true">⋮⋮</span>' +
-      (item.kind === 'layer' ? '<img src="' + assetURL(x.assetId) + '" alt="">' : '<span class="ic">' + info.icon + '</span>') +
+      (item.kind === 'layer' && x.assetId ? '<img src="' + assetURL(x.assetId) + '" alt="">' : '<span class="ic">' + info.icon + '</span>') +
       '<span class="nm">' + esc(info.name) + '<small>' + (item.kind === 'layer' && info.icon ? info.icon + ' ' : '') + info.type + '</small></span>' +
       '<button type="button" class="ib" data-lact="vis" title="보이기/숨기기" aria-pressed="' + !shown + '">' + (shown ? '👁' : '—') + '</button>' +
       '<button type="button" class="ib" data-lact="lock" title="잠그면 화면에서 눌러도 잡히지 않습니다" aria-pressed="' + !!x.lock + '">' + (x.lock ? '🔒' : '🔓') + '</button>' +
@@ -5804,7 +5829,7 @@ function tabLayer(p) {
   }).join('');
   const base = curAsset(p) ? '<div class="ll base"><span class="grip"></span><img src="' + assetURL(curAsset(p)) + '" alt=""><span class="nm">컷 그림<small>항상 맨 아래</small></span></div>' : '';
   return '<div class="grp"><span class="lbl">레이어 — 위에 있을수록 화면 앞쪽. 끌어서 순서를 바꿉니다</span>' +
-    '<div class="row"><label class="b sm">+ 이미지 올리기<input type="file" id="lyFile" accept="image/*" multiple hidden></label></div>' +
+    '<div class="row"><label class="b sm">+ 이미지 올리기<input type="file" id="lyFile" accept="image/*" multiple hidden></label><button type="button" class="b sm" id="lyDraw">+ 그림 레이어</button></div>' +
     '<div class="llist">' + (rows || '<span class="note">아직 없습니다. 이미지를 올리거나 말풍선 탭에서 말풍선·글자를 넣으세요.</span>') + base + '</div>' +
     '<p class="note">말풍선과 대사는 한 줄로 함께 움직이고, PSD·클립스튜디오로 내보낼 때는 따로 된 레이어가 됩니다.</p></div>' +
     (o ? '<div class="box grp"><span class="lbl">선택: ' + esc(stackLabel({ kind: 'ov', obj: o }).name) + '</span><div class="row"><button type="button" class="b sm" id="lyOvEdit">글·모양 설정 열기</button></div></div>' : '') +
@@ -5848,6 +5873,7 @@ function bindLayer(p, el) {
     if (files.length) { save(); renderInspector(); renderPanels(); requestDraw(); }
   };
   const redraw = () => { save(); renderInspector(); renderPanels(); requestDraw(); };
+  $('#lyDraw', el).onclick = () => { newDrawLayer(p); if (!isPaint()) setStageTool('pen'); redraw(); };
   let dragId = null;
   const clearMarks = () => $$('.ll', el).forEach(r => r.classList.remove('dbefore', 'dafter'));
   $$('.ll[data-sid]', el).forEach(row => {
@@ -8854,8 +8880,12 @@ function setStageTool(t) {
   stageTool = t;
   $$('#stageToolbar [data-tool]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
   $('#toolKind').hidden = t !== 'balloon';
-  cv.style.cursor = t === 'text' ? 'text' : t === 'balloon' ? 'crosshair' : '';
+  cv.style.cursor = t === 'text' ? 'text' : t === 'balloon' ? 'crosshair' : isPaint() ? 'none' : '';
+  cv.style.touchAction = isPaint() ? 'none' : '';
+  syncPaintOpts();
+  if (isPaint() && selOv) { selOv = null; if (tab === 'text') renderInspector(); }
   if (t !== 'select' && selBase) setBase(false, true);
+  requestDraw();
 }
 const draftRect = d => ({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) });
 const normDeg = v => ((((v + 180) % 360) + 360) % 360) - 180;
@@ -8893,6 +8923,7 @@ cv.addEventListener('pointerdown', e => {
     if (top) { if (selBase) setBase(false, true); selectItem(top, pt); grab(); } else e.preventDefault();
     return;
   }
+  if (isPaint()) { paintDown(e, p, pt); return; }
   if (stageTool === 'text') {
     e.preventDefault();
     const h = hitOv(p, pt.x, pt.y);
@@ -8956,7 +8987,7 @@ cv.addEventListener('pointermove', e => {
 const endDrag = () => { if (drag) { const d = drag, m = d.mode; drag = null; if (m === 'draft') { const r = draftRect(d); placeOverlay(selPanel(), $('#toolKind').value, r.w > 40 && r.h > 20 ? r : { x: d.x0, y: d.y0, w: 0, h: 0 }); return; } save(); if (m === 'rotate' && (tab === 'text' || tab === 'layer')) renderInspector();if ((m === 'resize' || m === 'width') && tab === 'text') renderInspector(); if ((m === 'lresize' || m === 'lmove') && tab === 'layer') renderInspector(); if ((m === 'bmove' || m === 'bresize') && tab === 'fix') renderInspector(); } };
 cv.addEventListener('pointermove', e => { // 조절점 위에서는 커서 모양을 바꾼다
   if (drag || player.playing) return;
-  if (stageTool !== 'select' && !e.ctrlKey && !e.metaKey) { cv.style.cursor = stageTool === 'text' ? 'text' : 'crosshair'; return; }
+  if (stageTool !== 'select' && !e.ctrlKey && !e.metaKey) { cv.style.cursor = stageTool === 'text' ? 'text' : isPaint() ? 'none' : 'crosshair'; return; }
   const pt = toCanvas(e), o = selOverlay(), lo = selLayerObj(), h = o && !o._editing ? hitHandle(o, pt) : null;
   const lh0 = lo ? hitLayerHandle(lo, pt) : null; if (!h && lh0 && lh0.k === 'rot') { cv.style.cursor = 'grab'; return; }
   const p0 = selPanel(), bh0 = baseSel() ? hitBaseHandle(p0, pt) : null;
@@ -9028,12 +9059,30 @@ function openXform() {
 }
 $$('#stageToolbar [data-tool]').forEach(b => (b.onclick = () => setStageTool(b.dataset.tool)));
 $('#toolXform').onclick = openXform;
+/* Ctrl+T: 보통 탭에서는 브라우저가 새 탭에 쓰고 넘겨주지 않는다. 전체 화면(키 잠금)이나 앱으로 설치한 창처럼 넘어오는 곳에서 변형을 연다 */
+document.addEventListener('keydown', e => {
+  if (e.code !== 'KeyT' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || view !== 'make' || exporting || document.querySelector('dialog:modal')) return;
+  e.preventDefault(); if (e.target.closest('input, textarea, select, [contenteditable]')) e.target.blur(); openXform();
+});
+$('#toolFull').onclick = async () => {
+  try {
+    if (document.fullscreenElement) return await document.exitFullscreen();
+    await document.documentElement.requestFullscreen();
+    if (navigator.keyboard?.lock) { await navigator.keyboard.lock(['KeyT']); toast('전체 화면 — Ctrl+T로 변형합니다. 나가려면 Esc를 길게 누르거나 ⛶를 다시 누르세요', 5000); }
+    else toast('이 브라우저에서는 Ctrl+T를 가져올 수 없습니다. F 키를 쓰세요', 4000);
+  } catch (e) { toast('전체 화면으로 바꾸지 못했습니다: ' + e.message, 4000); }
+};
+document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('#toolFull').setAttribute('aria-pressed', String(on)); if (!on) navigator.keyboard?.unlock?.(); });
 document.addEventListener('keydown', e => {
   if (view !== 'make' || exporting || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog:modal')) return;
   if (e.code === 'KeyV') setStageTool('select');
   else if (e.code === 'KeyT') setStageTool('text');
   else if (e.code === 'KeyO') setStageTool('balloon');
   else if (e.code === 'KeyF') openXform();
+  else if (e.code === 'KeyP') setStageTool('pen');
+  else if (e.code === 'KeyB') setStageTool('brush');
+  else if (e.code === 'KeyE') setStageTool('eraser');
+  else if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && isPaint()) { const v = PTS.size[stageTool]; setPaint('size', v + (e.code === 'BracketRight' ? 1 : -1) * Math.max(1, Math.round(v * (e.shiftKey ? 0.3 : 0.1)))); }
   else if (e.key === 'Escape') {
     if ($('#dlgXform').open) $('#dlgXform').close();
     else if (stageTool !== 'select') setStageTool('select');
@@ -9047,12 +9096,152 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
 });
 cv.addEventListener('dblclick', e => {
-  if (player.playing) return;
+  if (player.playing || isPaint()) return;
   const p = selPanel(), h = hitOv(p, toCanvas(e).x, toCanvas(e).y); if (!h) return;
   selOv = h.id; if (tab !== 'text') setTab('text'); else renderInspector();
   requestDraw(); setTimeout(() => openInlineEdit(h), 0);
 });
 const wrapEl = $('#stageWrap');
+/* =========================================================
+   컷에 직접 그리기: 펜(P)·브러시(B)·지우개(E), 굵기 [ ]
+   - 그림은 손그림 레이어(화면 크기의 투명 PNG)에 쌓인다. 레이어 목록에서 순서·숨김·잠금, PSD·클립 내보내기가 그대로 된다
+   - 획 하나가 되돌리기 한 단계
+   ========================================================= */
+const PTS = { color: '#111111', size: { pen: 8, brush: 48, eraser: 40 }, alpha: { pen: 100, brush: 80, eraser: 100 } };
+try { const v = JSON.parse(localStorage.getItem('mms-paint') || 'null'); if (v) { PTS.color = v.color || PTS.color; Object.assign(PTS.size, v.size); Object.assign(PTS.alpha, v.alpha); } } catch (e) {}
+const isPaint = () => stageTool === 'pen' || stageTool === 'brush' || stageTool === 'eraser';
+const paintRing = Object.assign(document.createElement('div'), { id: 'paintRing', hidden: true });
+wrapEl.append(paintRing);
+function syncPaintOpts() {
+  $('#paintOpts').hidden = !isPaint(); if (!isPaint()) { paintRing.hidden = true; return; }
+  $('#ptColor').value = PTS.color; $('#ptColor').disabled = stageTool === 'eraser';
+  $('#ptSize').value = PTS.size[stageTool]; $('#ptSizeV').textContent = PTS.size[stageTool];
+  $('#ptAlpha').value = PTS.alpha[stageTool]; $('#ptAlphaV').textContent = PTS.alpha[stageTool] + '%';
+}
+function setPaint(k, v) {
+  if (k === 'color') PTS.color = v; else if (isPaint()) PTS[k][stageTool] = clamp(Math.round(v), k === 'size' ? 1 : 5, k === 'size' ? 200 : 100);
+  try { localStorage.setItem('mms-paint', JSON.stringify(PTS)); } catch (e) {}
+  syncPaintOpts(); if (paintAt) moveRing(paintAt);
+}
+$('#ptColor').oninput = e => setPaint('color', e.target.value);
+$('#ptSize').oninput = e => setPaint('size', +e.target.value);
+$('#ptAlpha').oninput = e => setPaint('alpha', +e.target.value);
+$$('#paintOpts input').forEach(i => i.addEventListener('change', () => i.blur())); // 조절한 뒤에도 단축키가 바로 먹게
+let paintAt = null;
+function moveRing(e) {
+  paintAt = { clientX: e.clientX, clientY: e.clientY };
+  if (!isPaint() || player.playing) { paintRing.hidden = true; return; }
+  const r = cv.getBoundingClientRect(), wr = wrapEl.getBoundingClientRect(), d = Math.max(3, PTS.size[stageTool] * r.width / W);
+  paintRing.hidden = false; Object.assign(paintRing.style, { left: (e.clientX - wr.left) + 'px', top: (e.clientY - wr.top) + 'px', width: d + 'px', height: d + 'px' });
+}
+const blankCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+function newDrawLayer(p) {
+  histSnap(); // 레이어를 만들기 전 상태로 되돌릴 수 있게
+  const n = (p.layers || []).filter(l => l.draw).length + 1;
+  const l = Object.assign(newLayer('', '그림 ' + n), { draw: true, w: 1 });
+  (p.layers ||= []).push(l); selLayer = l.id; selOv = null;
+  PT.buf.set(l.id, { canvas: blankCanvas(W, H), assetId: '', pending: 0 });
+  return l;
+}
+/* 고른 손그림 레이어 → 없으면 맨 앞의 손그림 레이어 → 그것도 없으면 새로 만든다. 지우개는 새로 만들지 않는다 */
+function paintTarget(p) {
+  const sel_ = (p.layers || []).find(l => l.id === selLayer && l.draw);
+  if (sel_) { if (sel_.lock || !sel_.vis) { toast('고른 그림 레이어가 잠겨 있거나 숨겨져 있습니다. 레이어 탭에서 풀어 주세요'); return null; } return sel_; }
+  const top = stackOf(p).filter(x => x.kind === 'layer' && x.obj.draw && x.obj.vis && !x.obj.lock).pop();
+  if (top) return top.obj;
+  if (stageTool === 'eraser') { toast('지울 그림 레이어가 없습니다. 지우개는 직접 그린 것만 지웁니다'); return null; }
+  return newDrawLayer(p);
+}
+function paintBuffer(l) {
+  const b = PT.buf.get(l.id); if (b && (b.pending || b.assetId === l.assetId)) return b;
+  const img = l.assetId && getImg(l.assetId);
+  if (l.assetId && !img) return null; // 아직 읽는 중
+  const c = blankCanvas(img ? img.naturalWidth : W, img ? img.naturalHeight : H); if (img) c.getContext('2d').drawImage(img, 0, 0);
+  const nb = { canvas: c, assetId: l.assetId, pending: 0 }; PT.buf.set(l.id, nb); return nb;
+}
+/* 화면 좌표 → 레이어 그림 좌표 (옮기거나 돌린 레이어에도 누른 자리에 그려지게) */
+function paintPoint(s, e) {
+  const g = s.g, pt = toCanvas(e), c = Math.cos(-g.a), n = Math.sin(-g.a), dx = pt.x - g.cx, dy = pt.y - g.cy;
+  const lx = (dx * c - dy * n) * (s.l.flip ? -1 : 1), ly = dx * n + dy * c;
+  return { x: (lx / g.w + 0.5) * s.stroke.width, y: (ly / g.h + 0.5) * s.stroke.height, q: e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0, 1) : 1, pen: e.pointerType === 'pen' };
+}
+function paintSegment(s, a, b) {
+  const x = s.stroke.getContext('2d'), width = q => Math.max(0.6, s.size * (b && b.pen || a.pen ? (s.tool === 'eraser' ? 1 : 0.2 + 0.8 * q) : 1));
+  if (s.tool === 'brush') { // 부드러운 점을 촘촘히 찍는다
+    const to = b || a, len = Math.hypot(to.x - a.x, to.y - a.y), step = Math.max(1, s.size * 0.08);
+    let d = b ? step - s.carry : 0;
+    for (; d <= len; d += step) {
+      const k = len ? d / len : 0, w = width(a.q + (to.q - a.q) * k);
+      x.globalAlpha = 0.35; x.drawImage(s.dab, a.x + (to.x - a.x) * k - w / 2, a.y + (to.y - a.y) * k - w / 2, w, w);
+      if (!b) break;
+    }
+    if (b) s.carry = len - (d - step);
+    x.globalAlpha = 1; return;
+  }
+  x.strokeStyle = x.fillStyle = s.color; x.lineCap = x.lineJoin = 'round';
+  if (!b) { x.beginPath(); x.arc(a.x, a.y, width(a.q) / 2, 0, 7); x.fill(); return; }
+  x.lineWidth = width((a.q + b.q) / 2); x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke();
+}
+function brushDab(color) {
+  const c = blankCanvas(128, 128), x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  const [r, gr, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  [[0, 1], [0.55, 0.75], [1, 0]].forEach(([at, a]) => g.addColorStop(at, `rgba(${r},${gr},${b},${a})`));
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128); return c;
+}
+function composeStroke() { // 보이는 그림 = 이전 그림 + 이번 획 (진하기는 획 전체에 한 번만 적용)
+  const s = PT.cur; if (!s) return;
+  const x = s.view.getContext('2d'); x.clearRect(0, 0, s.view.width, s.view.height); x.drawImage(s.b.canvas, 0, 0);
+  x.save(); x.globalAlpha = s.alpha; x.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over'; x.drawImage(s.stroke, 0, 0); x.restore();
+  requestDraw();
+}
+function paintDown(e, p, pt) {
+  e.preventDefault(); moveRing(e);
+  if (PT.cur) return;
+  if (e.altKey) { // 스포이드
+    const d = cx.getImageData(clamp(Math.round(pt.x), 0, W - 1), clamp(Math.round(pt.y), 0, H - 1), 1, 1).data;
+    setPaint('color', '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('')); return;
+  }
+  const before = (p.layers || []).length, l = paintTarget(p); if (!l) return;
+  const made = (p.layers || []).length > before, changed = selLayer !== l.id || !!selOv;
+  selLayer = l.id; selOv = null;
+  const b = paintBuffer(l); if (!b) { waitImg(l.assetId).catch(() => {}); return; }
+  const g = layerGeom(l), w = b.canvas.width, h = b.canvas.height;
+  const s = { p, l, b, g, id: e.pointerId, tool: stageTool, color: stageTool === 'eraser' ? '#000000' : PTS.color, size: PTS.size[stageTool] * w / g.w, alpha: PTS.alpha[stageTool] / 100, stroke: blankCanvas(w, h), view: blankCanvas(w, h), carry: 0 };
+  if (s.tool === 'brush') s.dab = brushDab(s.color);
+  s.last = paintPoint(s, e); PT.cur = s;
+  paintSegment(s, s.last); composeStroke();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (made && tab === 'layer') renderInspector(); else if (changed && tab === 'layer') renderInspector();
+}
+function paintMove(e) {
+  const s = PT.cur; if (!s || e.pointerId !== s.id) return;
+  const list = e.getCoalescedEvents?.() || [];
+  for (const ev of list.length ? list : [e]) { const pt = paintPoint(s, ev); paintSegment(s, s.last, pt); s.last = pt; }
+  composeStroke();
+}
+function paintEnd(e) {
+  const s = PT.cur; if (!s || e.pointerId !== s.id) return;
+  composeStroke(); PT.cur = null;
+  const { p, l, b } = s; b.canvas = s.view; b.pending++; PT.pending++;
+  const blob = canvasBlob(b.canvas); // 지금 모습을 바로 잡아 둔다
+  PT.chain = PT.chain.then(async () => {
+    try {
+      const id = await addAsset(await blob, 'd_'); await waitImg(id);
+      if (!P.panels.includes(p) || !p.layers.includes(l)) { dropAssetIfUnused(id); return; }
+      if (l.assetId) histSnap(); // 이 획을 긋기 전 상태 (첫 획은 레이어를 만들 때 남겨 두었다)
+      const old = l.assetId; l.assetId = b.assetId = id; PT.made.add(id);
+      save(); flushLocal(); cloudSaveSoon();
+      if (old) PT.made.add(old);
+      PT.made.forEach(x => { if (x !== id) { dropAssetIfUnused(x); if (!assets.has(x)) PT.made.delete(x); } });
+      renderPanelsDebounced(); if (tab === 'layer' && !PT.cur) renderInspector();
+    } catch (err) { toast('그림을 저장하지 못했습니다: ' + err.message, 4000); }
+    finally { b.pending--; PT.pending--; requestDraw(); }
+  });
+  requestDraw();
+}
+cv.addEventListener('pointermove', e => { moveRing(e); paintMove(e); });
+cv.addEventListener('pointerleave', () => { paintRing.hidden = true; });
+cv.addEventListener('pointerup', paintEnd); cv.addEventListener('pointercancel', paintEnd); cv.addEventListener('lostpointercapture', paintEnd);
 wrapEl.addEventListener('dragover', e => { e.preventDefault(); wrapEl.classList.add('drop'); });
 wrapEl.addEventListener('dragleave', () => wrapEl.classList.remove('drop'));
 wrapEl.addEventListener('drop', async e => {
@@ -9815,6 +10004,8 @@ new ResizeObserver(entries => {
       try { P = migrate(JSON.parse(recovery)); }
       catch (e) { if (json) P = migrate(JSON.parse(json)); else throw e; }
     } else if (json) P = migrate(JSON.parse(json));
+    // 되돌리기 기록과 함께 쓸모가 없어진 이전 손그림 파일을 정리한다 (불러오기에 성공했을 때만)
+    if (json || recovery) { const used = referencedIds(); [...assets.keys()].filter(k => k.startsWith('d_') && !used.has(k)).forEach(dropAssetIfUnused); }
   } catch (e) { toast('저장된 작업을 불러오지 못했습니다: ' + e.message, 5000); }
   sel = P.panels[0].id;
   scrubT = panelDur(P.panels[0]);
