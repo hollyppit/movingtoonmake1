@@ -482,12 +482,11 @@ function clipBalloon(o, L, tip) {
   return objects;
 }
 /* 컷의 말풍선들을 아래 → 위 레이어로. tf: 컷 좌표 → 결과 좌표, size: 결과 캔버스 크기 */
-async function clipOverlayLayers(overlays, tf, size, dpi, label = '') {
+async function clipOverlayLayers(overlays, tf, size, dpi, label = '', count = { n: 0 }) {
   const layers = [];
   const raster = (name, draw) => layers.push({ type: 'raster', name, make: () => { const c = document.createElement('canvas'); c.width = size.width; c.height = size.height; const g = c.getContext('2d'); g.translate(tf.x, tf.y); g.scale(tf.s, tf.s); draw(g); return c; } });
-  let n = 0;
-  for (const batch of bubbleBatches(overlays)) {
-    n++;
+  for (const batch of bubbleBatches(overlays.filter(ovShown))) {
+    const n = ++count.n; // 말풍선 번호는 컷 안에서 이어 붙인다
     if (batch.length > 1) raster(label + '연결 말풍선 ' + n, g => { const c = joinedBubbleShape(batch, 0, { all: true }); if (c) g.drawImage(c, 0, 0); });
     else {
       const o = batch[0], L = layoutOv(document.createElement('canvas').getContext('2d'), o), x = o.x * W, y = o.y * H;
@@ -519,6 +518,15 @@ function clipArtLayers(p, size, place, label = '') {
     ...(p.layers || []).filter(l => l.vis).map((l, i) => raster(label + (l.ink ? '효과음 ' : '이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true }))),
   ];
 }
+/* 컷의 이미지·말풍선·글자를 앱의 겹침 순서(아래 → 위)대로. 말풍선과 대사는 따로 된 레이어가 된다 */
+async function clipCutStack(p, tf, size, place, dpi, label = '') {
+  const [art, ...images] = clipArtLayers(p, size, place, label), shown = (p.layers || []).filter(l => l.vis), count = { n: 0 }, layers = [art];
+  for (const run of stackRuns(p)) {
+    if (run.layer) { const i = shown.indexOf(run.layer); if (i >= 0) layers.push(images[i]); }
+    else layers.push(...await clipOverlayLayers(run.ovs, tf, size, dpi, label, count));
+  }
+  return layers;
+}
 async function clipPreview(canvas) {
   const k = Math.min(1, 1920 / Math.max(canvas.width, canvas.height)), c = document.createElement('canvas');
   c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
@@ -527,7 +535,7 @@ async function clipPreview(canvas) {
 async function exportCutClip(p) {
   await loadFontsNow(); await clipWaitCut(p);
   const size = { width: W, height: H };
-  const layers = [...clipArtLayers(p, size, () => {}), ...await clipOverlayLayers(p.overlays, { x: 0, y: 0, s: 1 }, size, 300)];
+  const layers = await clipCutStack(p, { x: 0, y: 0, s: 1 }, size, () => {}, 300);
   return ClipExport.build({ ...size, layers, preview: await clipPreview(await renderCutCanvas(p, { text: true })) });
 }
 
@@ -562,12 +570,15 @@ async function clipPrintPage(job, dpi) {
     const border = itemBorderSpec(it), xf = p || hasOv(it) ? cutXform(it, rx, ry, rw, rh) : null;
     const label = border ? '' : (p ? prCutName(it.cut) : '이미지') + ' ';
     /* 그림: 테두리 폴더 안에서는 마스크가 가려 주므로 칸으로 잘라내지 않는다 → 클립스튜디오에서 칸을 넓히면 더 보인다 */
-    const art = p
-      ? clipArtLayers(p, size, g => { g.translate(off, off); if (M) { g.beginPath(); g.rect(0, 0, pw, ph); g.clip(); } if (!border) clipRect(g); g.translate(xf.ox, xf.oy); g.scale(xf.kc, xf.kc); }, label)
+    const place = g => { g.translate(off, off); if (M) { g.beginPath(); g.rect(0, 0, pw, ph); g.clip(); } if (!border) clipRect(g); g.translate(xf.ox, xf.oy); g.scale(xf.kc, xf.kc); };
+    const asCut = p && !hasOv(it); // 인쇄에서 말풍선을 손대지 않은 칸은 컷의 겹침 순서를 그대로 쓴다
+    const art = asCut
+      ? await clipCutStack(p, { x: off + xf.ox, y: off + xf.oy, s: xf.kc }, size, place, dpi, label)
+      : p ? clipArtLayers(p, size, place, label)
       : [raster(it.ink ? '효과음 · ' + (it.name || '') : label + '그림', g => drawItem(g, { ...it, borderOn: false, ov: null, xo: null }, rx, ry, rw, rh, k, () => null, job.kind))];
     /* 말풍선: 옮기지 않은 것은 칸 안(폴더 안), 옮기거나 키운 것은 칸 밖으로 나갈 수 있게 폴더 위에 */
     const inside = [], outside = [];
-    if (xf && (p || hasOv(it))) {
+    if (!asCut && xf && (p || hasOv(it))) {
       const list = ovList(it), at = { x: off + xf.ox, y: off + xf.oy, s: xf.kc }, isMoved = o => ovMoved(it.ov?.[o.id]);
       if (list.some(o => o.bubbleGroup)) (list.some(isMoved) ? outside : inside).push(...await clipOverlayLayers(printBubbleList(list, it.ov), at, size, dpi, label));
       else {

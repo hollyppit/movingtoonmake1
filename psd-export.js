@@ -134,19 +134,28 @@ function psdOverlay(b, o, name, textOnly = false) {
     b.layers.slice(first).forEach(l => { l.effects = { scale: 1, dropShadow: [{ enabled: true, blendMode: 'multiply', color: { r: 0, g: 0, b: 0 }, opacity: .55, useGlobalLight: false, angle: 0, distance: { units: 'Pixels', value: 0 }, size: { units: 'Pixels', value: 7 * scale }, choke: { units: 'Pixels', value: 0 }, noise: 0, contour: { name: 'Linear', curve: [{ x: 0, y: 0 }, { x: 255, y: 255 }] }, antialiased: false, present: true, showInDialog: true, layerConceals: true }], stroke: [{ enabled: true, position: 'outside', fillType: 'color', blendMode: 'normal', opacity: 1, size: { units: 'Pixels', value: Math.max(2, (+o.strokeW || 4) * 2.2) * scale / 2 }, color: { r: rgb[0], g: rgb[1], b: rgb[2] } }] }; });
   }
 }
-function psdOverlayList(b,list,name='') {
-  bubbleBatches(list).forEach((batch,i)=>{
+function psdOverlayList(b,list,name='',from=0) {
+  const batches=bubbleBatches(list.filter(ovShown));
+  batches.forEach((batch,k)=>{
+    const i=from+k;
     if(batch.length>1){b.raster(name+' 연결 말풍선 '+(i+1),g=>{const c=joinedBubbleShape(batch,0,{all:true});if(c)g.drawImage(c,0,0);});batch.forEach((o,j)=>psdOverlay(b,o,name+' '+(i+1)+'-'+(j+1),true));}
     else psdOverlay(b,batch[0],name+' '+(i+1));
   });
+  return batches.length;
+}
+const psdLayer = (b, l, i, name) => { if (l.vis) b.raster(name + (l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); };
+/* 컷의 이미지·말풍선·글자를 앱의 겹침 순서(아래 → 위)대로 PSD 레이어로 */
+function psdCutStack(b, p, name) {
+  b.raster(name + ' 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false }));
+  let n = 0;
+  stackRuns(p).forEach(run => { if (run.layer) psdLayer(b, run.layer, (p.layers || []).indexOf(run.layer), name); else n += psdOverlayList(b, run.ovs, name, n); });
 }
 function psdCut(b, p, name) {
   b.raster(name + ' 그림', g => drawPanel(g, { ...p, layers: [], overlays: [] }, 0, { still: true, overlays: false }));
   (p.layers || []).forEach((l, i) => { if (l.vis) b.raster(name + (l.ink ? ' 효과음 ' : ' 이미지 ') + (l.name || i + 1), g => drawLayer(g, l, 0, { still: true })); });
 }
 async function exportCutPsd(p) {
-  await psdPrepare(p); const b = psdBuilder(W, H); psdCut(b, p, '컷');
-  psdOverlayList(b,p.overlays,'컷');
+  await psdPrepare(p); const b = psdBuilder(W, H); psdCutStack(b, p, '컷');
   return b.blob();
 }
 async function exportPrintPsd() {
@@ -192,9 +201,10 @@ async function exportPrintPsd() {
         } else {
           const p = cutOf(it); if (p) {
             await psdPrepare(p); const xf = cutXform(it, rx, ry, rw, rh), name = prCutName(it.cut);
-            g.save(); g.beginPath(); g.rect(rx, ry, rw, rh); g.clip(); g.translate(xf.ox, xf.oy); g.scale(xf.kc, xf.kc); psdCut(b, p, name); g.restore();
+            const asCut = !hasOv(it); // 인쇄에서 말풍선을 손대지 않은 칸은 컷의 겹침 순서를 그대로 쓴다
+            g.save(); g.beginPath(); g.rect(rx, ry, rw, rh); g.clip(); g.translate(xf.ox, xf.oy); g.scale(xf.kc, xf.kc); (asCut ? psdCutStack : psdCut)(b, p, name); g.restore();
             const bs = itemBorderSpec(it); if (bs) b.raster(name + ' 테두리', c => { c.strokeStyle = bs.color; c.lineWidth = bs.w * k; c.strokeRect(rx, ry, rw, rh); });
-            ovLayers(xf, name);
+            if (!asCut) ovLayers(xf, name);
           }
         }
         g.restore();

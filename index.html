@@ -313,6 +313,14 @@ pre { white-space: pre-wrap; word-break: break-all; font-size: .72rem; backgroun
 .ll.on { border-color: #2F7F6B; box-shadow: 0 0 0 1px #2F7F6B; }
 .ll img { width: 40px; height: 40px; object-fit: contain; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 10px 10px; border-radius: 2px; }
 .ll .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; } .ll .nm small { color: var(--ink-3); }
+.ll[data-sid], .ll.base { grid-template-columns: 12px 40px minmax(0, 1fr) repeat(5, auto); gap: 2px; padding: 4px; }
+.ll[data-sid] .nm small, .ll.base .nm small { display: block; font-size: .68rem; }
+.ll[data-sid] .ib { min-width: 22px; padding: 2px; }
+.ll .grip { cursor: grab; color: var(--ink-3); font-size: .7rem; letter-spacing: -2px; user-select: none; }
+.ll .ic { width: 40px; height: 40px; display: grid; place-items: center; font-size: 1.2rem; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 2px; }
+.ll.off .nm, .ll.off img, .ll.off .ic { opacity: .4; }
+.ll.base { cursor: default; opacity: .7; }
+.ll.dbefore { box-shadow: 0 -3px 0 #2F7F6B; } .ll.dafter { box-shadow: 0 3px 0 #2F7F6B; }
 .ll .ib:disabled { opacity: .3; cursor: default; }
 .bub { display: flex; flex-wrap: wrap; gap: 6px; }
 .bub button { width: 56px; height: 56px; padding: 2px; border: 1px solid var(--line-2); border-radius: 3px; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; cursor: pointer; }
@@ -4272,8 +4280,9 @@ function drawPanel(ctx, p, lt, opt = {}) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
   ctx.restore();
-  (p.layers || []).forEach(l => drawLayer(ctx, l, lt, { still: opt.still, selected: opt.editing && l.id === selLayer && !selOverlay() }));
-  if (opt.overlays !== false) drawOverlayList(ctx,p.overlays,lt,opt);
+  const layerOpt = l => ({ still: opt.still, selected: opt.editing && l.id === selLayer && !selOverlay() });
+  if (opt.overlays === false) (p.layers || []).forEach(l => drawLayer(ctx, l, lt, layerOpt(l)));
+  else stackRuns(p).forEach(run => run.layer ? drawLayer(ctx, run.layer, lt, layerOpt(run.layer)) : drawOverlayList(ctx, run.ovs, lt, opt));
 }
 
 /* ---- 말풍선·나레이션 ---- */
@@ -4527,7 +4536,32 @@ function joinedBubbleShape(list, lt, opt = {}) {
   m.globalCompositeOperation='source-in';m.fillStyle=rgba(style.fill,style.fillA??1);m.fillRect(0,0,W,H);g.drawImage(mask,0,0);
   while(joinedBubbleCache.size>=Math.max(1,Math.min(16,Math.floor(16000000/(W*H)))))joinedBubbleCache.delete(joinedBubbleCache.keys().next().value);joinedBubbleCache.set(key,c);return c;
 }
+/* ---- 겹침 순서: 이미지 레이어와 말풍선·글자를 한 목록으로. p.order = [id…] (아래 → 위) ----
+   순서를 바꾼 적이 없으면(order 없음) 예전처럼 이미지 전부 → 말풍선 전부. 바꾼 뒤 새로 넣은 것은 맨 위에 올라간다 */
+const ovShown = o => o.vis !== false;
+function stackOf(p) {
+  const all = new Map();
+  (p.layers || []).forEach(l => all.set(l.id, { kind: 'layer', obj: l }));
+  p.overlays.forEach(o => all.set(o.id, { kind: 'ov', obj: o }));
+  const out = (p.order || []).filter(id => all.has(id)).map(id => all.get(id)), seen = new Set(out.map(x => x.obj.id));
+  for (const [id, item] of all) if (!seen.has(id)) out.push(item);
+  return out;
+}
+/* 그리는 단위로 묶는다: { layer } 또는 { ovs: 이어진 말풍선들 }. 연결 말풍선은 가장 아래 멤버 자리에서 한꺼번에 */
+function stackRuns(p) {
+  const runs = [], done = new Set();
+  const push = o => { const last = runs[runs.length - 1]; if (last && last.ovs) last.ovs.push(o); else runs.push({ ovs: [o] }); done.add(o.id); };
+  for (const { kind, obj } of stackOf(p)) {
+    if (kind === 'layer') { runs.push({ layer: obj }); continue; }
+    if (done.has(obj.id)) continue;
+    if (obj.bubbleGroup && canJoinBubble(obj)) p.overlays.filter(o => o.bubbleGroup === obj.bubbleGroup && canJoinBubble(o)).forEach(push); else push(obj);
+  }
+  return runs;
+}
 function drawOverlayList(ctx,list,lt,opt={}) {
+  const hidden = opt.editing && !opt.all ? list.find(o => !ovShown(o) && o.id === selOv) : null; // 숨긴 것을 골랐으면 흐리게 보여 준다
+  if (hidden) { ctx.save(); ctx.globalAlpha *= 0.35; drawOverlay(ctx, hidden, lt, { ...opt, selected: true }); ctx.restore(); }
+  list = list.filter(ovShown);
   bubbleBatches(list).forEach(batch=>{
     if(batch.length===1){const o=batch[0];drawOverlay(ctx,o,lt,{...opt,selected:opt.all||opt.selected||(opt.editing&&o.id===selOv)});return;}
     const shape=joinedBubbleShape(batch,lt,opt);if(shape)ctx.drawImage(shape,0,0);
@@ -4940,7 +4974,9 @@ function deletePanel(p) {
 }
 function duplicatePanel(p) {
   const n = JSON.parse(JSON.stringify(p, (k, v) => (k.startsWith('_') ? undefined : v)));
-  n.id = uid(); n.overlays.forEach(o => (o.id = uid())); (n.layers || []).forEach(l => (l.id = uid())); n.job = null;
+  const renamed = new Map(), rename = x => { const id = uid(); renamed.set(x.id, id); x.id = id; };
+  n.id = uid(); n.overlays.forEach(rename); (n.layers || []).forEach(rename); n.job = null;
+  if (n.order) n.order = n.order.map(id => renamed.get(id)).filter(Boolean); // 겹침 순서도 새 번호로
   P.panels.splice(P.panels.indexOf(p) + 1, 0, n); save(); selectPanel(n.id); toast('컷을 복제했습니다');
 }
 
@@ -5714,22 +5750,33 @@ function drawLayerSelection(ctx, l) {
 }
 
 /* ---- 레이어 탭 ---- */
+/* 목록 한 줄에 보일 종류·이름 */
+function stackLabel({ kind, obj }) {
+  if (kind === 'layer') return { type: obj.ink ? '그림' : '이미지', icon: obj.ink ? '✏️' : '', name: obj.name || '이미지' };
+  const text = (obj.text || '').replace(/\s+/g, ' ').trim();
+  const type = obj.kind === 'caption' ? '글자' : obj.kind === 'narration' ? '나레이션' : '말풍선';
+  return { type: type + (obj.bubbleGroup ? ' · 연결' : ''), icon: obj.kind === 'caption' ? '🔤' : obj.kind === 'narration' ? '▭' : '💬', name: text || KINDS[obj.kind] || type };
+}
 function tabLayer(p) {
-  const ls = p.layers || [], l = selLayerObj();
-  const rows = [...ls].reverse().map((x, i) => {
-    const idx = ls.indexOf(x);
-    return '<div class="ll ' + (x.id === selLayer ? 'on' : '') + '" data-lid="' + x.id + '">' +
-      '<img src="' + assetURL(x.assetId) + '" alt="">' +
-      '<span class="nm">' + esc(x.name || '이미지') + (idx === ls.length - 1 ? ' <small>(맨 앞)</small>' : idx === 0 ? ' <small>(맨 뒤)</small>' : '') + '</span>' +
-      '<button type="button" class="ib" data-lact="vis" title="보이기/숨기기">' + (x.vis ? '👁' : '—') + '</button>' +
-      '<button type="button" class="ib" data-lact="up" title="앞으로 (위로)" ' + (idx === ls.length - 1 ? 'disabled' : '') + '>▲</button>' +
-      '<button type="button" class="ib" data-lact="down" title="뒤로 (아래로)" ' + (idx === 0 ? 'disabled' : '') + '>▼</button>' +
+  const l = selLayerObj(), o = selOverlay(), items = stackOf(p);
+  const rows = [...items].reverse().map((item, i) => {
+    const x = item.obj, info = stackLabel(item), at = items.length - 1 - i, on = item.kind === 'layer' ? x.id === selLayer && !o : x.id === selOv, shown = item.kind === 'layer' ? x.vis : ovShown(x);
+    return '<div class="ll' + (on ? ' on' : '') + (shown ? '' : ' off') + '" data-sid="' + x.id + '" draggable="true">' +
+      '<span class="grip" aria-hidden="true">⋮⋮</span>' +
+      (item.kind === 'layer' ? '<img src="' + assetURL(x.assetId) + '" alt="">' : '<span class="ic">' + info.icon + '</span>') +
+      '<span class="nm">' + esc(info.name) + '<small>' + (item.kind === 'layer' && info.icon ? info.icon + ' ' : '') + info.type + '</small></span>' +
+      '<button type="button" class="ib" data-lact="vis" title="보이기/숨기기" aria-pressed="' + !shown + '">' + (shown ? '👁' : '—') + '</button>' +
+      '<button type="button" class="ib" data-lact="lock" title="잠그면 화면에서 눌러도 잡히지 않습니다" aria-pressed="' + !!x.lock + '">' + (x.lock ? '🔒' : '🔓') + '</button>' +
+      '<button type="button" class="ib" data-lact="up" title="앞으로 (위로)" ' + (at === items.length - 1 ? 'disabled' : '') + '>▲</button>' +
+      '<button type="button" class="ib" data-lact="down" title="뒤로 (아래로)" ' + (at === 0 ? 'disabled' : '') + '>▼</button>' +
       '<button type="button" class="ib" data-lact="del" title="삭제">✕</button></div>';
   }).join('');
-  return '<div class="grp"><span class="lbl">레이어 — 목록 위쪽이 화면 앞쪽입니다 (말풍선·글자는 항상 레이어 위)</span>' +
+  const base = curAsset(p) ? '<div class="ll base"><span class="grip"></span><img src="' + assetURL(curAsset(p)) + '" alt=""><span class="nm">컷 그림<small>항상 맨 아래</small></span></div>' : '';
+  return '<div class="grp"><span class="lbl">레이어 — 위에 있을수록 화면 앞쪽. 끌어서 순서를 바꿉니다</span>' +
     '<div class="row"><label class="b sm">+ 이미지 올리기<input type="file" id="lyFile" accept="image/*" multiple hidden></label></div>' +
-    '<p class="note">투명 배경 PNG를 올리면 캐릭터·소품을 겹쳐 쓸 수 있습니다. 미리보기에서 끌어 위치를 옮기고, 모서리 네모를 끌어 크기를 바꿉니다.</p>' +
-    '<div class="llist">' + (rows || '<span class="note">아직 없습니다.</span>') + '</div></div>' +
+    '<div class="llist">' + (rows || '<span class="note">아직 없습니다. 이미지를 올리거나 말풍선 탭에서 말풍선·글자를 넣으세요.</span>') + base + '</div>' +
+    '<p class="note">말풍선과 대사는 한 줄로 함께 움직이고, PSD·클립스튜디오로 내보낼 때는 따로 된 레이어가 됩니다.</p></div>' +
+    (o ? '<div class="box grp"><span class="lbl">선택: ' + esc(stackLabel({ kind: 'ov', obj: o }).name) + '</span><div class="row"><button type="button" class="b sm" id="lyOvEdit">글·모양 설정 열기</button></div></div>' : '') +
     '<div class="grp"><span class="lbl">AI로 만들기 — 소품·캐릭터를 설명하면 투명 배경 레이어로 추가됩니다</span>' +
     '<input type="text" id="lyPrompt" placeholder="예: 우산을 든 교복 소녀 전신, 정면 / 날아가는 까마귀 / 불꽃 이펙트" value="' + esc(p._lyPrompt || '') + '">' +
     '<div class="row"><button type="button" class="b ghost sm" id="lyGen" ' + (p._lyBusy ? 'disabled' : '') + '>' + (p._lyBusy ? '만드는 중…' : '🖼 AI 레이어 만들기') + '</button></div>' +
@@ -5744,7 +5791,16 @@ function tabLayer(p) {
       '<label><span class="lbl">사라지는 시각(초, 0 = 컷 끝까지)</span><input type="number" id="lyEnd" step="0.1" min="0" max="' + panelDur(p) + '"></label>' +
       '<label><span class="lbl">등장 효과</span><select data-f="anim">' + opts(LAYER_ANIMS, l.anim) + '</select></label>' +
       '<label><span class="lbl">사라지는 효과</span><select data-f="out">' + opts(LAYER_OUTS, l.out || 'fade') + '</select></label></div>' +
-      '<div class="row"><button type="button" class="b ghost sm" id="lyCenter">가운데로</button><button type="button" class="b ghost sm" id="lyFit">화면 너비에 맞춤</button><button type="button" class="b ghost sm" id="lyDup">복제</button></div></div>' : '<p class="note">레이어를 고르거나 미리보기에서 이미지를 누르면 편집할 수 있습니다.</p>');
+      '<div class="row"><button type="button" class="b ghost sm" id="lyCenter">가운데로</button><button type="button" class="b ghost sm" id="lyFit">화면 너비에 맞춤</button><button type="button" class="b ghost sm" id="lyDup">복제</button></div></div>' : o ? '' : '<p class="note">목록이나 미리보기에서 누르면 선택됩니다. 이미지는 아래에 크기·회전 설정이 나타납니다.</p>');
+}
+/* 순서 바꾸기: from 항목을 to 항목의 자리로 (after=true 면 화면 앞쪽에) */
+function moveInStack(p, fromId, toId, after) {
+  const ids = stackOf(p).map(x => x.obj.id);
+  const from = ids.indexOf(fromId); if (from < 0 || fromId === toId) return;
+  ids.splice(from, 1);
+  const to = ids.indexOf(toId); if (to < 0) return;
+  ids.splice(after ? to + 1 : to, 0, fromId);
+  p.order = ids;
 }
 async function addLayerFromBlob(p, blob, name) {
   const id = await addAsset(blob);
@@ -5760,20 +5816,34 @@ function bindLayer(p, el) {
     for (const f of files) { try { await addLayerFromBlob(p, f, f.name.replace(/\.[^.]+$/, '')); } catch (err) { toast('이미지를 읽지 못했습니다: ' + f.name, 3500); } }
     if (files.length) { save(); renderInspector(); renderPanels(); requestDraw(); }
   };
-  $$('.ll', el).forEach(row => {
-    const l = p.layers.find(x => x.id === row.dataset.lid); if (!l) return;
+  const redraw = () => { save(); renderInspector(); renderPanels(); requestDraw(); };
+  let dragId = null;
+  const clearMarks = () => $$('.ll', el).forEach(r => r.classList.remove('dbefore', 'dafter'));
+  $$('.ll[data-sid]', el).forEach(row => {
+    const id = row.dataset.sid, item = stackOf(p).find(x => x.obj.id === id); if (!item) return;
+    const x = item.obj;
     row.onclick = e => {
-      const act = e.target.closest('[data-lact]')?.dataset.lact, i = p.layers.indexOf(l);
-      if (act === 'vis') l.vis = !l.vis;
-      else if (act === 'up' && i < p.layers.length - 1) { p.layers.splice(i, 1); p.layers.splice(i + 1, 0, l); }
-      else if (act === 'down' && i > 0) { p.layers.splice(i, 1); p.layers.splice(i - 1, 0, l); }
+      const act = e.target.closest('[data-lact]')?.dataset.lact, ids = stackOf(p).map(v => v.obj.id), i = ids.indexOf(id);
+      if (act === 'vis') { if (item.kind === 'layer') x.vis = !x.vis; else x.vis = !ovShown(x); }
+      else if (act === 'lock') x.lock = !x.lock;
+      else if (act === 'up' && i < ids.length - 1) moveInStack(p, id, ids[i + 1], true);
+      else if (act === 'down' && i > 0) moveInStack(p, id, ids[i - 1], false);
       else if (act === 'del') {
-        if (!confirm('이 레이어를 삭제할까요?')) return;
-        p.layers.splice(i, 1); if (selLayer === l.id) selLayer = null; dropAssetIfUnused(l.assetId);
-      } else if (!act) { selLayer = l.id; selOv = null; }
-      save(); renderInspector(); renderPanels(); requestDraw();
+        if (!confirm('‘' + stackLabel(item).name + '’ 을(를) 삭제할까요?')) return;
+        if (item.kind === 'ov') { deleteOverlay(p, x); return; }
+        p.layers.splice(p.layers.indexOf(x), 1); if (selLayer === id) selLayer = null; dropAssetIfUnused(x.assetId);
+      } else if (!act) { if (item.kind === 'layer') { selLayer = id; selOv = null; } else { selOv = id; selLayer = null; } }
+      redraw();
     };
+    row.ondragstart = e => { dragId = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); };
+    /* 목록은 위가 앞쪽: 줄의 위 절반에 놓으면 그 줄보다 앞(위), 아래 절반이면 뒤(아래) */
+    const above = e => { const r = row.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+    row.ondragover = e => { if (!dragId || dragId === id) return; e.preventDefault(); clearMarks(); row.classList.add(above(e) ? 'dbefore' : 'dafter'); };
+    row.ondragleave = () => row.classList.remove('dbefore', 'dafter');
+    row.ondrop = e => { if (!dragId) return; e.preventDefault(); moveInStack(p, dragId, id, above(e)); dragId = null; redraw(); };
+    row.ondragend = () => { dragId = null; clearMarks(); };
   });
+  const ovEdit = $('#lyOvEdit', el); if (ovEdit) ovEdit.onclick = () => setTab('text');
   const l = selLayerObj();
   $('#lyGen', el).onclick = () => genLayerImage(p);
   const lp = $('#lyPrompt', el); lp.addEventListener('input', () => { p._lyPrompt = lp.value; });
@@ -5795,7 +5865,9 @@ function bindLayer(p, el) {
   $('#lyFit', el).onclick = () => { l.w = 1; l.x = 0.5; save(); renderInspector(); requestDraw(); };
   $('#lyDup', el).onclick = () => {
     const n = JSON.parse(JSON.stringify(l, (k, v) => (k.startsWith('_') ? undefined : v))); n.id = uid(); n.name = (l.name || '이미지') + ' 복사'; n.x = clamp(l.x + 0.05, 0, 1); n.y = clamp(l.y + 0.04, 0, 1);
-    p.layers.splice(p.layers.indexOf(l) + 1, 0, n); selLayer = n.id; save(); renderInspector(); renderPanels(); requestDraw();
+    p.layers.splice(p.layers.indexOf(l) + 1, 0, n); selLayer = n.id;
+    if (p.order) { moveInStack(p, n.id, l.id, true); } // 원본 바로 앞에
+    save(); renderInspector(); renderPanels(); requestDraw();
   };
 }
 /* AI 레이어: 흰 배경으로 그리게 한 뒤 바깥 흰색을 투명으로 바꾼다 (말풍선과 같은 방식) */
@@ -5939,7 +6011,7 @@ function openCutExport(onlyPanel) {
         if (ovOnly) { // 말풍선·자막만 (투명 배경, 컷과 같은 크기)
           if (!p.overlays.length) { skipped++; continue; }
           const base = cutFileName(p, 'png').replace(/\.png$/, '');
-          if (mode === 'ov') { await put(await renderOverlaysCanvas(p.overlays, maxSide), base + '_말풍선자막.png'); n++; }
+          if (mode === 'ov') { await put(await renderOverlaysCanvas(stackOf(p).filter(x => x.kind === 'ov').map(x => x.obj), maxSide), base + '_말풍선자막.png'); n++; }
           else for (let j = 0; j < p.overlays.length; j++) {
             const o = p.overlays[j];
             await put(await renderOverlaysCanvas([o], maxSide), base + '_' + (KINDS[o.kind] || '글') + String(j + 1).padStart(2, '0') + '_' + (+o.start || 0).toFixed(1) + 's.png'); n++;
@@ -6224,7 +6296,7 @@ async function autoOverlays() {
 const ovHost = it => ['cut', 'image'].includes(it.type || 'cut') && it.vis !== false && (it.type === 'image' || !!cutOf(it)); // 말풍선을 올릴 수 있는 칸(컷·따로 넣은 이미지)
 const hasOv = it => ['cut', 'image'].includes(it.type || 'cut') && ((!!it.ov && Object.keys(it.ov).length > 0) || (!!it.xo && it.xo.length > 0));
 const cutOf = it => P.panels.find(p => p.id === it.cut) || null;
-const ovList = it => { const p = it.type === 'image' ? { overlays: [] } : cutOf(it); return p ? [...p.overlays, ...(it.xo || [])] : []; }; // 컷의 말풍선 + 이 칸으로 옮겨 온·붙여넣은 말풍선(it.xo)
+const ovList = it => { const p = it.type === 'image' ? { overlays: [] } : cutOf(it); return p ? [...stackOf(p).filter(x => x.kind === 'ov').map(x => x.obj), ...(it.xo || [])].filter(ovShown) : []; }; // 컷의 말풍선(겹침 순서대로) + 이 칸으로 옮겨 온·붙여넣은 말풍선(it.xo). 숨긴 것은 뺀다
 const ovMoved = e => !!e && (!!e.dx || !!e.dy || (e.s != null && e.s !== 1));
 const ovKey = (o, e) => o.id + '|' + (e && e.text != null ? e.text : '') + (e && (e.tail !== undefined || e.tailW != null) ? '|' + JSON.stringify([e.tail, e.tailW]) : '');
 /* 인쇄용으로 바꾼 값(문구·말꼬리 위치·꼬리 굵기)을 덮어쓴 말풍선. e.tail: 말풍선 좌표 기준 {x,y}(컷 비율) | null(꼬리 없음) | 없음(원래대로) */
@@ -8727,13 +8799,29 @@ function keepBaseCenter(p, cX, cY, ix0, iy0) {
 }
 let drag = null;
 function toCanvas(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+const inOvBox = (o, x, y) => { const b = o._box; return !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; };
+/* 그 자리의 맨 앞 말풍선·글자 (두 번 눌러 글 고치기용) */
 function hitOv(p, x, y) {
-  for (let i = p.overlays.length - 1; i >= 0; i--) { const b = p.overlays[i]._box; if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return p.overlays[i]; }
+  const items = stackOf(p);
+  for (let i = items.length - 1; i >= 0; i--) { const { kind, obj } = items[i]; if (kind === 'ov' && !obj.lock && ovShown(obj) && inOvBox(obj, x, y)) return obj; }
+  return null;
+}
+/* 그 자리에서 화면 맨 앞에 보이는 것(겹침 순서). 숨기거나 잠근 것은 건너뛴다 → { kind, obj } */
+function hitStack(p, pt, lt) {
+  const items = stackOf(p);
+  for (let i = items.length - 1; i >= 0; i--) {
+    const { kind, obj } = items[i]; if (obj.lock) continue;
+    if (kind === 'ov') { if (ovShown(obj) && inOvBox(obj, pt.x, pt.y)) return items[i]; }
+    else if (hitLayer({ layers: [obj] }, pt, lt)) return items[i];
+  }
   return null;
 }
 cv.addEventListener('pointerdown', e => {
   if (player.playing) return;
-  const p = selPanel(), pt = toCanvas(e), o = selOverlay(), lo = selLayerObj();
+  const p = selPanel(), pt = toCanvas(e);
+  let o = selOverlay(), lo = selLayerObj();
+  if (o && (o.lock || !ovShown(o))) o = null; // 잠그거나 숨긴 것은 손잡이도 잡히지 않는다
+  if (lo && (lo.lock || !lo.vis)) lo = null;
   const hh = o && !o._editing ? hitHandle(o, pt) : null;
   const lh = lo ? hitLayerHandle(lo, pt) : null;
   const bh = baseSel() ? hitBaseHandle(p, pt) : null;
@@ -8749,13 +8837,13 @@ cv.addEventListener('pointerdown', e => {
     const r0 = baseRect(p), cX = r0.x + r0.w / 2, cY = r0.y + r0.h / 2;
     drag = { mode: 'bresize', cX, cY, d0: Math.max(30, Math.hypot(pt.x - cX, pt.y - cY)), z0: +p.zoom || 1, ix0: +p.ix || 0, iy0: +p.iy || 0 };
   } else {
-    const h = hitOv(p, pt.x, pt.y);
-    if (h) {
-      const changed = selOv !== h.id; selOv = h.id; selLayer = null;
+    const top = hitStack(p, pt, clamp(scrubT, 0, panelDur(p) - 0.001));
+    if (top && top.kind === 'ov') {
+      const h = top.obj, changed = selOv !== h.id; selOv = h.id; selLayer = null;
       drag = { o: h, mode: 'move', dx: pt.x - h.x * W, dy: pt.y - h.y * H, tdx: h.tail ? (h.tail.x - h.x) : 0, tdy: h.tail ? (h.tail.y - h.y) : 0 };
-      if (tab !== 'text') setTab('text'); else if (changed) renderInspector();
+      if (tab === 'layer') { if (changed) renderInspector(); } else if (tab !== 'text') setTab('text'); else if (changed) renderInspector(); // 레이어 탭을 보고 있으면 그대로 둔다
     } else {
-      const ly = hitLayer(p, pt, clamp(scrubT, 0, panelDur(p) - 0.001));
+      const ly = top && top.obj;
       if (ly) {
         const changed = selLayer !== ly.id || selOv; selLayer = ly.id; selOv = null;
         drag = { l: ly, mode: 'lmove', dx: pt.x - ly.x * W, dy: pt.y - ly.y * H };
@@ -8790,7 +8878,7 @@ cv.addEventListener('pointermove', e => { // 조절점 위에서는 커서 모�
   if (drag || player.playing) return;
   const pt = toCanvas(e), o = selOverlay(), lo = selLayerObj(), h = o && !o._editing ? hitHandle(o, pt) : null;
   const p0 = selPanel(), bh0 = baseSel() ? hitBaseHandle(p0, pt) : null;
-  cv.style.cursor = h ? h.c : (lo && hitLayerHandle(lo, pt)) ? 'nwse-resize' : bh0 ? (bh0.k === 'nw' || bh0.k === 'se' ? 'nwse-resize' : 'nesw-resize') : (hitOv(p0, pt.x, pt.y) || hitLayer(p0, pt, clamp(scrubT, 0, panelDur(p0) - 0.001))) ? 'move' : (baseSel() && inBase(p0, pt)) ? 'move' : '';
+  cv.style.cursor = h ? h.c : (lo && hitLayerHandle(lo, pt)) ? 'nwse-resize' : bh0 ? (bh0.k === 'nw' || bh0.k === 'se' ? 'nwse-resize' : 'nesw-resize') : hitStack(p0, pt, clamp(scrubT, 0, panelDur(p0) - 0.001)) ? 'move' : (baseSel() && inBase(p0, pt)) ? 'move' : '';
 });
 cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
 function setBase(on, quiet) {
