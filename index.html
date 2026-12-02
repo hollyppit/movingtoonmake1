@@ -1012,7 +1012,7 @@ dialog label.ci-row > button { flex: none; width: auto; }
   <div class="dlg-b">
     <div class="st" id="expSt">준비 중…</div>
     <div class="prog"><i id="expBar"></i></div>
-    <p class="note"><span id="expRes">1080×1920</span> · 30fps · 실제 재생 시간만큼 녹화합니다. 녹화 중에는 이 탭을 앞에 띄워 두세요(뒤로 숨기면 브라우저가 프레임을 줄입니다).</p>
+    <p class="note"><span id="expRes">1080×1920</span> · 30fps · <span id="expHow"></span></p>
   </div>
   <div class="dlg-f"><button type="button" class="b ghost sm" id="expCancel">취소</button><button type="button" class="b sm" id="expClose" hidden>닫기</button></div>
 </dialog>
@@ -1113,6 +1113,9 @@ dialog label.ci-row > button { flex: none; width: auto; }
 <script src="psd-export.js"></script>
 <script src="clip-export.js"></script>
 <script src="ink-editor.js"></script>
+<script src="vendor/mp4-muxer.js"></script>
+<script src="vendor/mp4box.min.js"></script>
+<script src="video-export.js"></script>
 <script>
 'use strict';
 /* =========================================================
@@ -4165,11 +4168,11 @@ const groupLevel = g => lvl(mixOf()[g]) * (AE.exp || monOf()[monKey(g)] ? 1 : 0)
 function setGroupGain(g) { const n = AE.grp?.[g]; if (n) n.gain.setTargetAtTime(groupLevel(g), n.context.currentTime, 0.03); }
 function stopAudio() { AE.nodes.forEach(n => { try { n.stop(); } catch (e) { /* 이미 멈춤 */ } }); AE.nodes = []; if (AE.out) { AE.out.disconnect(); AE.out = null; } AE.grp = null; }
 /* from~to 구간을 지금부터 재생하도록 예약. 반환값 t0 = 타임라인 from 이 소리 나는 AudioContext 시각 */
-function scheduleAudio(from, to, { bgm, dest } = {}) {
+function scheduleAudio(from, to, { bgm, dest, ctx } = {}) { // ctx: 파일로 섞을 때의 OfflineAudioContext
   stopAudio();
-  const c = actx(), t0 = c.currentTime + 0.08, span = to - from;
+  const c = ctx || actx(), t0 = ctx ? 0 : c.currentTime + 0.08, span = to - from;
   const out = c.createGain(); out.connect(c.destination); if (dest) out.connect(dest); AE.out = out;
-  const mix = mixOf(); AE.grp = {}; AE.exp = !!dest; // 내보내기 중에는 미리듣기 끄기를 무시한다
+  const mix = mixOf(); AE.grp = {}; AE.exp = !!(dest || ctx); // 내보내기 중에는 미리듣기 끄기를 무시한다
   Object.keys(MIX_GROUPS).forEach(k => { const n = c.createGain(); n.gain.value = groupLevel(k); n.connect(out); AE.grp[k] = n; });
   const voices = []; // 대사가 들리는 구간 (배경음악 더킹용) — 음소거된 대사는 빼고
   timeline().forEach(s => s.p.overlays.forEach(o => {
@@ -4276,7 +4279,7 @@ function drawPanel(ctx, p, lt, opt = {}) {
   ctx.save();
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   const id = curAsset(p);
-  const vid = !opt.still && usesClip(p) ? getVideo(curClip(p).assetId) : null;
+  const vid = !opt.still && usesClip(p) ? clipFrames.get(p) || getVideo(curClip(p).assetId) : null; // 빠른 내보내기 중에는 풀어 둔 영상 프레임
   const img = id ? getImg(id) : null;
   ctx.filter = filt(p.adj);
   const ex = (+p.ix || 0) * W, ey = (+p.iy || 0) * H; // 컷 안에서 끌어 옮긴 이미지 위치
@@ -4792,11 +4795,16 @@ async function exportVideo() {
     for (const p of P.panels) { if (usesClip(p)) await waitVideo(curClip(p).assetId); else if (curAsset(p)) await waitImg(curAsset(p)); for (const o of p.overlays) if (o.shapeImg && assets.has(o.shapeImg)) await waitImg(o.shapeImg); for (const l of p.layers || []) if (assets.has(l.assetId)) await waitImg(l.assetId); }
   } catch (e) { setExp('준비 실패: ' + e.message); $('#expClose').hidden = false; $('#expCancel').hidden = true; return; }
 
+  const hasAudio = audTracks().length > 0 || P.panels.some(p => p.overlays.some(o => o.voice) || (usesClip(p) && !p.clipMute));
+  let fast = null;
+  try { await preloadAudio(true); fast = await fastExportConfig(hasAudio); } catch (e) { fast = null; }
+  if (fast && await runFastExport(fast)) return;
+  $('#expHow').textContent = '실제 재생 시간만큼 녹화합니다. 녹화 중에는 이 탭을 앞에 띄워 두세요(뒤로 숨기면 브라우저가 프레임을 줄입니다).';
+
   const stream = cv.captureStream(30);
   let dest = null;
   try {
     await preloadAudio(true);
-    const hasAudio = audTracks().length > 0 || P.panels.some(p => p.overlays.some(o => o.voice));
     if (hasAudio) { dest = actx().createMediaStreamDestination(); stream.addTrack(dest.stream.getAudioTracks()[0]); }
   } catch (e) { dest = null; toast('소리를 섞지 못해 영상만 녹화합니다'); }
   const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
@@ -4816,6 +4824,27 @@ async function exportVideo() {
   const ext = mime.includes('mp4') ? 'mp4' : 'webm';
   download(new Blob(chunks, { type: mime.split(';')[0] }), `${safeName(P.title)}.${ext}`);
   setExp(`완료 — ${ext.toUpperCase()} 파일을 다운로드했습니다${ext === 'webm' ? ' (이 브라우저는 MP4 녹화를 지원하지 않아 WebM으로 저장)' : ''}`, 1);
+}
+/* 빠른 방식으로 만든다. 끝났거나 취소했으면 true, 실패해서 녹화 방식으로 넘어가야 하면 false */
+async function runFastExport(config) {
+  $('#expHow').textContent = '재생하지 않고 바로 만듭니다. 다른 탭이나 창에서 작업해도 계속 진행됩니다(이 탭을 닫거나 새로고침하면 중단).';
+  const job = { cancel: false, rec: { state: 'inactive', stop() {} } }; exporting = job;
+  const release = await new Promise(got => { // 잠금을 잡고 있는 탭은 브라우저가 덜 재운다
+    if (!navigator.locks) return got(() => {});
+    navigator.locks.request('mms-video-export', () => new Promise(free => got(free))).catch(() => got(() => {}));
+  });
+  const title = document.title;
+  try {
+    const blob = await fastExportVideo(config, job, (text, k) => { setExp(text, k); document.title = Math.round(k * 100) + '% 영상 내보내기'; });
+    $('#expCancel').hidden = true; $('#expClose').hidden = false;
+    if (!blob) { setExp('취소했습니다', 0); return true; }
+    download(blob, safeName(P.title) + '.mp4');
+    setExp('완료 — MP4 파일을 다운로드했습니다', 1); return true;
+  } catch (e) {
+    console.error(e);
+    if (job.cancel) { setExp('취소했습니다', 0); $('#expCancel').hidden = true; $('#expClose').hidden = false; return true; }
+    toast('빠른 내보내기에 실패해 녹화 방식으로 다시 만듭니다: ' + e.message, 5000); return false;
+  } finally { document.title = title; release(); exporting = null; }
 }
 $('#expCancel').onclick = () => { if (exporting) { exporting.cancel = true; stop(); if (exporting.rec.state !== 'inactive') exporting.rec.stop(); } };
 $('#expClose').onclick = () => $('#dlgExport').close();
