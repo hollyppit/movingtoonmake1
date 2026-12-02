@@ -1010,11 +1010,12 @@ dialog label.ci-row > button { flex: none; width: auto; }
 <dialog id="dlgExport">
   <div class="dlg-h"><h3>영상 내보내기</h3></div>
   <div class="dlg-b">
+    <div id="expSetup" hidden><label><span class="lbl">화질</span><select id="expQuality"></select></label><p class="note" id="expSize"></p></div>
     <div class="st" id="expSt">준비 중…</div>
     <div class="prog"><i id="expBar"></i></div>
     <p class="note"><span id="expRes">1080×1920</span> · 30fps · <span id="expHow"></span></p>
   </div>
-  <div class="dlg-f"><button type="button" class="b ghost sm" id="expCancel">취소</button><button type="button" class="b sm" id="expClose" hidden>닫기</button></div>
+  <div class="dlg-f"><button type="button" class="b ghost sm" id="expCancel">취소</button><button type="button" class="b sm" id="expStart" hidden>만들기</button><button type="button" class="b sm" id="expClose" hidden>닫기</button></div>
 </dialog>
 
 <!-- 스케치 패드: 구도·포즈·동작을 직접 그려 연출 레퍼런스나 수정 생성에 쓴다 -->
@@ -4788,7 +4789,8 @@ async function exportVideo() {
   stop();
   const mime = pickMime();
   if (!mime || !cv.captureStream) return toast('이 브라우저는 영상 녹화를 지원하지 않습니다. 최신 Chrome·Edge를 쓰세요.');
-  const dlg = $('#dlgExport'); $('#expClose').hidden = true; $('#expCancel').hidden = false; dlg.showModal();
+  const dlg = $('#dlgExport'); $('#expClose').hidden = true; $('#expCancel').hidden = false;
+  if (!await chooseExportQuality(dlg)) return;
   setExp('파일과 글꼴을 불러오는 중…', 0);
   try {
     await loadFontsNow();
@@ -4807,7 +4809,7 @@ async function exportVideo() {
     await preloadAudio(true);
     if (hasAudio) { dest = actx().createMediaStreamDestination(); stream.addTrack(dest.stream.getAudioTracks()[0]); }
   } catch (e) { dest = null; toast('소리를 섞지 못해 영상만 녹화합니다'); }
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: exportBitrate() });
   const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const done = new Promise(r => (rec.onstop = r));
   exporting = { rec, cancel: false };
@@ -4824,6 +4826,22 @@ async function exportVideo() {
   const ext = mime.includes('mp4') ? 'mp4' : 'webm';
   download(new Blob(chunks, { type: mime.split(';')[0] }), `${safeName(P.title)}.${ext}`);
   setExp(`완료 — ${ext.toUpperCase()} 파일을 다운로드했습니다${ext === 'webm' ? ' (이 브라우저는 MP4 녹화를 지원하지 않아 WebM으로 저장)' : ''}`, 1);
+}
+/* 만들기 전에 화질을 고른다. 취소하면 false */
+function chooseExportQuality(dlg) {
+  const sel = $('#expQuality'), minutes = totalDur() / 60;
+  sel.innerHTML = Object.entries(EXPORT_QUALITY).map(([k, v]) => '<option value="' + k + '">' + v.name + '</option>').join('');
+  sel.value = exportQuality();
+  const size = () => { const mb = exportBitrate() / 8 / 1e6 * totalDur(); $('#expSize').textContent = '길이 ' + (minutes < 1 ? Math.round(totalDur()) + '초' : minutes.toFixed(1) + '분') + ' · 예상 용량 약 ' + (mb < 1000 ? Math.max(1, Math.round(mb)) + 'MB' : (mb / 1000).toFixed(1) + 'GB') ; };
+  sel.onchange = () => { try { localStorage.setItem(QUALITY_KEY, sel.value); } catch (e) {} size(); };
+  size(); setExp('', 0); $('#expHow').textContent = '';
+  $('#expSetup').hidden = false; $('#expStart').hidden = false; dlg.showModal();
+  return new Promise(done => {
+    const end = ok => { $('#expSetup').hidden = true; $('#expStart').hidden = true; $('#expCancel').removeEventListener('click', no); dlg.removeEventListener('close', closed); if (!ok && dlg.open) dlg.close(); done(ok); };
+    const no = () => end(false), closed = () => end(false);
+    $('#expStart').onclick = () => end(true);
+    $('#expCancel').addEventListener('click', no); dlg.addEventListener('close', closed);
+  });
 }
 /* 빠른 방식으로 만든다. 끝났거나 취소했으면 true, 실패해서 녹화 방식으로 넘어가야 하면 false */
 async function runFastExport(config) {

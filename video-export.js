@@ -3,13 +3,18 @@
    - requestAnimationFrame·타이머를 쓰지 않아 탭이 뒤에 있어도 계속 진행한다
    - 지원하지 않는 브라우저에서는 index.html 의 녹화 방식(exportVideo)을 그대로 쓴다 */
 const FAST_FPS = 30, FAST_RATE = 48000;
+/* 화질: 1080×1920 기준 초당 비트 수. 고를 때 파일 크기를 가늠할 수 있게 1분당 용량도 적는다 */
+const EXPORT_QUALITY = { normal: { name: '표준', bps: 8e6 }, high: { name: '고화질', bps: 16e6 }, best: { name: '최고화질', bps: 30e6 } };
+const QUALITY_KEY = 'mms-export-quality';
+const exportQuality = () => { try { const v = localStorage.getItem(QUALITY_KEY); if (EXPORT_QUALITY[v]) return v; } catch (e) {} return 'high'; };
+const exportBitrate = () => Math.round(Math.min(60e6, Math.max(2e6, EXPORT_QUALITY[exportQuality()].bps * W * H / (1080 * 1920))));
 
 /* 타이머는 뒤에 있는 탭에서 1초 넘게 밀리므로, 화면에 숨 돌릴 틈은 메시지로 준다 */
 const fastYield = () => new Promise(done => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); done(); }; c.port2.postMessage(0); });
 
 async function fastVideoConfig(width, height) {
-  const bitrate = Math.round(Math.min(24e6, Math.max(2e6, 8e6 * width * height / (1080 * 1920))));
-  for (const codec of ['avc1.640028', 'avc1.640032', 'avc1.640033', 'avc1.640034', 'avc1.42E034']) {
+  const bitrate = exportBitrate(), codecs = ['avc1.640028', 'avc1.640032', 'avc1.640033', 'avc1.640034', 'avc1.42E034'];
+  for (const codec of bitrate > 24e6 ? codecs.slice(1) : codecs) { // 레벨 4.0 은 25Mbps 까지
     const config = { codec, width, height, bitrate, framerate: FAST_FPS, avc: { format: 'avc' } };
     try { if ((await VideoEncoder.isConfigSupported(config)).supported) return config; } catch (e) { /* 다음 후보 */ }
   }
@@ -179,6 +184,7 @@ async function fastExportVideo(config, job, progress) {
       if (job.cancel) return null;
       const t = i / FAST_FPS;
       await clips.prepare(segs, t);
+      cx.imageSmoothingQuality = 'high'; // 그림·영상을 키워 그릴 때 덜 뭉개지게
       renderAt(t); // 그리자마자(중간에 await 없이) 프레임으로 떠야 다른 화면 갱신이 끼어들지 않는다
       if (crop) crop.getContext('2d').drawImage(cv, 0, 0);
       const frame = new VideoFrame(crop || cv, { timestamp: Math.round(i * 1e6 / FAST_FPS), duration: Math.round(1e6 / FAST_FPS) });
