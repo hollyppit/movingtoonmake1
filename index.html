@@ -10157,9 +10157,12 @@ function renderAll() { applyAspect(); if (typeof view !== 'undefined' && view ==
 /* =========================================================
    시작
    ========================================================= */
-new ResizeObserver(entries => {
-  document.documentElement.style.setProperty('--studio-header-height', entries[0].target.getBoundingClientRect().height + 'px');
-}).observe(document.querySelector('header.bar'));
+// 위쪽 막대 + 단계 막대(studio-shell.js)의 높이만큼 편집 화면이 내려간다
+const headerRO = new ResizeObserver(() => {
+  const h = document.querySelector('header.bar').getBoundingClientRect().height + (document.getElementById('stepBar')?.getBoundingClientRect().height || 0);
+  document.documentElement.style.setProperty('--studio-header-height', h + 'px');
+});
+headerRO.observe(document.querySelector('header.bar'));
 (async function init() {
   await DB.open();
   if (!DB.db) toast('브라우저 저장소를 쓸 수 없어 새로고침하면 작업이 사라집니다. 백업 파일로 저장하세요.', 5000);

@@ -42,6 +42,7 @@ function lpTouch(json) {
   LP.touchT = setTimeout(() => {
     let e = lpEntry(P.localId); if (!e) { e = { id: P.localId, created: Date.now() }; LP.index.unshift(e); }
     Object.assign(e, lpMeta(P), { updated: Date.now() }); lpSaveIndex(); if (dashOpen()) renderDash();
+    renderStepBar();
   }, 800);
 }
 async function lpThumbOfActive() {
@@ -77,7 +78,7 @@ function lpActivate(pr) {
   scrubT = panelDur(P.panels[0]); LP.thumbSig = ''; LP.thumb = '';
   if (view === 'print') setView('make');
   LP.sig = hash(projJSON()).toString(36); // 열기만 해서는 수정 시각이 바뀌지 않게
-  save(); flushLocal(); renderAll(); updateCost(); lpRebuildShared();
+  save(); flushLocal(); renderAll(); updateCost(); lpRebuildShared(); renderStepBar();
   if (P.panels.some(p => p.job?.status === 'processing')) ensurePolling();
 }
 function lpAdd(pr) { // 목록에 새 항목
@@ -218,7 +219,7 @@ async function openDash() {
   const el = dashEl(); if (!el) return;
   stop(); if (typeof closeInlineEdit === 'function') closeInlineEdit();
   el.hidden = false; document.body.classList.add('dash-on');
-  $('.app').inert = true; $('#printApp').inert = true; $('header.bar').inert = true;
+  $('.app').inert = true; $('#printApp').inert = true; $('header.bar').inert = true; if ($('#stepBar')) $('#stepBar').inert = true;
   renderDash(); el.focus({ preventScroll: true });
   const e = lpEntry(P.localId); if (e) { Object.assign(e, lpMeta(P)); }
   lpThumbOfActive().then(t => { if (e && t) { e.thumb = t; lpSaveIndex(); } renderDash(); });
@@ -227,7 +228,7 @@ async function openDash() {
 function closeDash() {
   const el = dashEl(); if (!el) return;
   el.hidden = true; document.body.classList.remove('dash-on');
-  $('.app').inert = false; $('#printApp').inert = false; $('header.bar').inert = false;
+  $('.app').inert = false; $('#printApp').inert = false; $('header.bar').inert = false; if ($('#stepBar')) $('#stepBar').inert = false; renderStepBar();
   if (view === 'make') { fitStage(); requestDraw(); } else renderPrint();
 }
 
@@ -309,6 +310,71 @@ async function shellInit() {
   const home = document.createElement('button');
   home.type = 'button'; home.id = 'homeBtn'; home.className = 'b ghost sm'; home.title = '대시보드 — 프로젝트 목록·새로 만들기'; home.textContent = '⌂ 홈';
   document.querySelector('header.bar .brand').before(home); home.onclick = openDash;
+  buildStepBar(); applyStep();
   await lpLoad();
   openDash();
+}
+
+/* =========================================================
+   단계별 제작 스튜디오: 단계 막대 (5단계)
+   - 단계를 고르면 .app[data-step] 으로 그 단계에 필요한 왼쪽 구역·오른쪽 탭만 보인다 (CSS)
+   - 버튼·입력은 기존 것 그대로라 기능은 바뀌지 않는다. '모든 도구 보기'를 켜면 예전 화면 전체
+   - 진행 표시는 프로젝트 데이터로만 센다
+   ========================================================= */
+const STEPS = [
+  { k: 'setup', n: '작품 설정', sk: ['style', 'chars'], tabs: [] },
+  { k: 'story', n: '콘티·대본', sk: ['cuts'], tabs: ['img', 'cut'] },
+  { k: 'art', n: '그림 제작', sk: ['style', 'cuts'], tabs: ['img', 'fix', 'layer'] },
+  { k: 'dub', n: '말풍선·더빙', sk: ['chars', 'cuts'], tabs: ['text', 'cut', 'layer'] },
+  { k: 'video', n: '영상 연출', sk: ['cuts'], tabs: ['video', 'cut', 'audio'] },
+  { k: 'review', n: '검수·내보내기', sk: ['cuts'], tabs: null }, // 검수 화면은 6단계에서. 지금은 모든 탭
+];
+const SHELL_KEY = 'mms-shell';
+const shellPrefs = (() => { try { return Object.assign({ step: 'setup', all: false }, JSON.parse(localStorage.getItem(SHELL_KEY) || 'null')); } catch (e) { return { step: 'setup', all: false }; } })();
+const saveShellPrefs = () => { try { localStorage.setItem(SHELL_KEY, JSON.stringify(shellPrefs)); } catch (e) { /* 기억만 못 함 */ } };
+const stepOf = k => STEPS.find(s => s.k === k) || STEPS[0];
+
+/* 단계마다 보여 줄 진행 상황. done 은 실제로 다 됐을 때만 true */
+function stepStatus(k) {
+  const ps = P.panels, n = ps.length, lines = ps.flatMap(p => p.overlays).filter(o => String(o.text || '').trim() && o.kind !== 'caption');
+  if (k === 'setup') return { text: '캐릭터 ' + P.chars.length + ' · 레퍼런스 ' + (P.style.refs || []).length, done: false };
+  if (k === 'story') { const d = ps.filter(p => String(p.prompt || '').trim() || hasSketch(p) || curAsset(p)).length; return { text: '컷 ' + n + ' · 장면 ' + d + '/' + n, done: n > 0 && d === n }; }
+  if (k === 'art') { const d = ps.filter(p => curAsset(p)).length; return { text: '그림 ' + d + '/' + n, done: n > 0 && d === n }; }
+  if (k === 'dub') { const v = lines.filter(o => o.voice).length; return { text: lines.length ? '음성 ' + v + '/' + lines.length : '대사 없음', done: lines.length > 0 && v === lines.length }; }
+  if (k === 'video') { const c = ps.filter(p => usesClip(p)).length; return { text: '영상 ' + c + '/' + n, done: n > 0 && c === n }; }
+  const t = totalDur(); return { text: '길이 ' + Math.floor(t / 60) + ':' + String(Math.round(t % 60)).padStart(2, '0'), done: false };
+}
+function renderStepBar() {
+  const bar = document.getElementById('stepBar'); if (!bar) return;
+  const cur = shellPrefs.step;
+  $('#stepList', bar).innerHTML = STEPS.map((s, i) => {
+    const st = stepStatus(s.k), on = s.k === cur && !shellPrefs.all && view === 'make'; // 인쇄 배치 화면에서는 고른 단계가 없다
+    return `<li><button type="button" data-step="${s.k}" aria-current="${on ? 'step' : 'false'}" class="${st.done ? 'done' : ''}">
+      <span class="sn">${st.done ? '✓' : i + 1}</span><span class="st"><b>${s.n}</b><small>${esc(st.text)}</small></span></button></li>`;
+  }).join('');
+  $('#stepAll', bar).setAttribute('aria-pressed', String(!!shellPrefs.all));
+}
+function applyStep() {
+  const app = $('.app'), s = stepOf(shellPrefs.step);
+  if (shellPrefs.all) delete app.dataset.step; else app.dataset.step = s.k;
+  document.body.dataset.step = shellPrefs.all ? 'all' : s.k;
+  if (!shellPrefs.all && s.tabs && s.tabs.length && !s.tabs.includes(tab)) setTab(s.tabs[0]); // 이 단계에서 보이는 탭으로
+  renderStepBar();
+  if (view === 'make') { fitStage(); requestDraw(); }
+}
+function setStep(k) {
+  shellPrefs.step = stepOf(k).k; shellPrefs.all = false; saveShellPrefs();
+  if (view === 'print') setView('make');
+  applyStep();
+}
+function buildStepBar() {
+  const bar = document.createElement('nav'); bar.id = 'stepBar'; bar.setAttribute('aria-label', '제작 단계');
+  bar.innerHTML = '<ol id="stepList"></ol><button type="button" class="db ghost" id="stepAll" aria-pressed="false" title="단계와 상관없이 모든 창과 탭을 보여 줍니다 (예전 화면)">모든 도구 보기</button>';
+  document.querySelector('header.bar').after(bar);
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('#stepList button[data-step]'); if (b) return setStep(b.dataset.step);
+    if (e.target.closest('#stepAll')) { shellPrefs.all = !shellPrefs.all; saveShellPrefs(); applyStep(); }
+  });
+  document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setTimeout(renderStepBar, 0))); // 제작·인쇄 배치 전환
+  if (typeof headerRO !== 'undefined') headerRO.observe(bar); // 편집 화면 높이 계산에 넣는다
 }

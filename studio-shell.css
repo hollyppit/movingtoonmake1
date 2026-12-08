@@ -80,3 +80,48 @@ body.dash-on { overflow: hidden; }
   .dgrid { grid-template-columns: 1fr; }
   .dtypes { grid-template-columns: 1fr; }
 }
+
+/* 단계 막대 */
+#stepBar { display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+#stepList { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; flex: 1; min-width: max-content; }
+#stepList li { flex: 1; display: flex; }
+#stepList li + li::before { content: ''; align-self: center; width: 10px; height: 1px; background: var(--line); margin-right: 4px; flex: none; }
+#stepList button { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 128px; padding: 5px 10px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--ink-2); cursor: pointer; text-align: left; }
+#stepList button:hover { background: var(--bg-2); }
+#stepList button[aria-current=step] { background: var(--navy); color: #fff; }
+#stepList .sn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: .76rem; font-weight: 700; background: var(--panel); color: var(--ink-2); }
+#stepList button.done .sn { background: var(--jade); border-color: var(--jade); color: #fff; }
+#stepList button[aria-current=step] .sn { background: #fff; color: var(--navy); border-color: #fff; }
+#stepList .st { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+#stepList .st b { font-size: .82rem; font-weight: 600; white-space: nowrap; }
+#stepList .st small { font-size: .7rem; color: var(--ink-3); white-space: nowrap; }
+#stepList button[aria-current=step] .st small { color: #C9D6F0; }
+#stepAll { flex: none; min-height: 30px; padding: 4px 10px; font-size: .78rem; }
+#stepAll[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* 단계별로 보일 것: 왼쪽 구역 (그 단계에 쓰지 않는 구역만 숨긴다) */
+.app[data-step=setup] .left > [data-sk=cuts], .app[data-step=setup] .left > [data-rz=cuts],
+.app[data-step=story] .left > [data-sk=style], .app[data-step=story] .left > [data-rz=style],
+.app[data-step=story] .left > [data-sk=chars], .app[data-step=story] .left > [data-rz=chars],
+.app[data-step=art] .left > [data-sk=chars], .app[data-step=art] .left > [data-rz=chars],
+.app[data-step=dub] .left > [data-sk=style], .app[data-step=dub] .left > [data-rz=style],
+.app[data-step=video] .left > [data-sk=style], .app[data-step=video] .left > [data-rz=style],
+.app[data-step=video] .left > [data-sk=chars], .app[data-step=video] .left > [data-rz=chars],
+.app[data-step=review] .left > [data-sk=style], .app[data-step=review] .left > [data-rz=style],
+.app[data-step=review] .left > [data-sk=chars], .app[data-step=review] .left > [data-rz=chars] { display: none; }
+/* 오른쪽 탭: 그 단계의 탭만 (지금 열린 탭은 다른 단계 것이어도 보이게 남겨 둔다) */
+.app[data-step] .tabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.app[data-step=story] .tabs button:not([data-tab=img]):not([data-tab=cut]),
+.app[data-step=art] .tabs button:not([data-tab=img]):not([data-tab=fix]):not([data-tab=layer]),
+.app[data-step=dub] .tabs button:not([data-tab=text]):not([data-tab=cut]):not([data-tab=layer]),
+.app[data-step=video] .tabs button:not([data-tab=video]):not([data-tab=cut]):not([data-tab=audio]) { display: none; }
+.app[data-step] .tabs button[aria-selected=true] { display: block !important; }
+/* 작품 설정: 오른쪽 창 없이 왼쪽 구역을 넓게 */
+.app[data-step=setup] { grid-template-columns: minmax(320px, 440px) minmax(0, 1fr) 0 !important; }
+.app[data-step=setup] > .right, .app[data-step=setup] #spR, .app[data-step=setup] #spL { display: none; }
+
+@media (max-width: 720px) {
+  #stepBar { padding: 6px 10px; }
+  #stepList button { min-width: 0; padding: 4px 8px; }
+  #stepList .st small { display: none; }
+}
