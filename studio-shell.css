@@ -79,6 +79,24 @@ body.dash-on { overflow: hidden; }
   .dhero .db.big { width: 100%; }
   .dgrid { grid-template-columns: 1fr; }
   .dtypes { grid-template-columns: 1fr; }
+  /* 휴대폰: 카드를 가로로 (작은 그림 + 정보) */
+  .dcard { flex-direction: row; }
+  .dthumb { flex: none; width: 108px; aspect-ratio: auto; align-self: stretch; min-height: 150px; }
+  .dthumb em { left: 4px; top: 4px; padding: 1px 5px; font-size: .66rem; }
+  .dbody { min-width: 0; padding: 10px 12px 12px; }
+  .dp { grid-template-columns: 28px 38px 1fr; }
+}
+
+/* 작업 화면 위쪽 막대: 휴대폰에서 줄 수를 줄인다 (기능은 그대로, 크기 버튼은 작품 설정 안내에도 있다) */
+@media (max-width: 720px) {
+  header.bar { gap: 6px; padding: 8px 10px; }
+  header.bar .brand { display: none; }
+  header.bar #canvasSizeBtn { display: none; }
+  header.bar .title-in { order: 3; flex-basis: 100%; padding: 4px 8px; font-size: .95rem; }
+  header.bar .bar-r { width: 100%; gap: 4px; margin-left: 0; }
+  header.bar .bar-r .b.sm { min-height: 30px; padding: 3px 8px; font-size: .78rem; }
+  header.bar #localSt { font-size: .72rem; }
+  header.bar #exportBtn { margin-left: auto; }
 }
 
 /* 단계 막대 */
@@ -123,10 +141,26 @@ body.dash-on { overflow: hidden; }
 .app[data-step=setup] { grid-template-columns: minmax(320px, 440px) minmax(0, 1fr) 0 !important; }
 .app[data-step=setup] > .right, .app[data-step=setup] #spR, .app[data-step=setup] #spL { display: none; }
 
-@media (max-width: 720px) {
-  #stepBar { padding: 6px 10px; }
-  #stepList button { min-width: 0; padding: 4px 8px; }
+/* 한 줄 화면(980px 이하): 단계 막대를 한 줄에 */
+@media (max-width: 980px) {
+  #stepBar { padding: 6px 10px; gap: 6px; }
+  #stepList { min-width: 0; gap: 2px; }
+  #stepList li { flex: none; }
+  #stepList li + li::before { display: none; }
+  #stepList button { min-width: 0; padding: 4px 6px; gap: 6px; }
   #stepList .st small { display: none; }
+  /* 휴대폰: 지금 단계만 이름을 보이고 나머지는 번호만 → 한 줄에 다 들어간다 */
+  #stepList button:not([aria-current=step]) .st { display: none; }
+  #stepList button:not([aria-current=step]) { padding: 4px 2px; }
+  #stepList button[aria-current=step] .st b { font-size: .78rem; }
+  #stepList li:has(button[aria-current=step]) { flex: 0 1 auto; min-width: 0; }
+  #stepList button[aria-current=step] .st b { overflow: hidden; text-overflow: ellipsis; }
+  /* 화면 모드는 지금 모드 버튼 하나만 (누르면 바뀜) */
+  #stepLevel button:not([aria-pressed=true]) { display: none; }
+  #stepLevel button { padding: 4px 8px; }
+  #stepLevel button[aria-pressed=true]::after { content: ' ⇄'; font-weight: 400; }
+  /* 작품 설정은 왼쪽 구역(화풍·캐릭터)이 본 작업이라 미리보기를 낮게 */
+  .app[data-step=setup] .stage-wrap { height: 40vh; }
 }
 
 /* 단계 안내 카드 (가운데 위) */
@@ -172,6 +206,7 @@ body.dash-on { overflow: hidden; }
 .rinfo dt { color: var(--ink-3); }
 .rinfo dd { margin: 0; }
 .app[data-step=review] .right > .tabs, .app[data-step=review] #insp { display: none; }
+.center > #reviewPanel { width: 100%; max-width: 980px; flex: none; padding: 4px 0 8px; }
 
 /* 설정: 기본 / 고급 */
 #setTabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; }

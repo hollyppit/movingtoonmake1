@@ -359,6 +359,8 @@ function renderStepBar() {
       <span class="sn">${st.done ? '✓' : i + 1}</span><span class="st"><b>${s.n}</b><small>${esc(st.text)}</small></span></button></li>`;
   }).join('');
   $$('#stepLevel button', bar).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lv === shellPrefs.level)));
+  const curBtn = $('#stepList [aria-current=step]', bar); // 좁은 화면에서 지금 단계가 가려지지 않게
+  if (curBtn && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, curBtn.offsetLeft - 40);
 }
 function applyStep() {
   const app = $('.app'), s = stepOf(shellPrefs.step);
@@ -387,7 +389,8 @@ function buildStepBar() {
   document.querySelector('header.bar').after(bar);
   bar.addEventListener('click', e => {
     const b = e.target.closest('#stepList button[data-step]'); if (b) return setStep(b.dataset.step);
-    const lv = e.target.closest('#stepLevel button'); if (lv) setLevel(lv.dataset.lv);
+    const lv = e.target.closest('#stepLevel button');
+    if (lv) { const other = $(`#stepLevel button:not([data-lv="${lv.dataset.lv}"])`, bar); setLevel(lv.dataset.lv === shellPrefs.level && !other.offsetParent ? other.dataset.lv : lv.dataset.lv); } // 휴대폰은 버튼 하나로 바꾼다
   });
   document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setTimeout(() => { renderStepBar(); renderGuide(); }, 0))); // 제작·인쇄 배치 전환
   if (typeof headerRO !== 'undefined') headerRO.observe(bar); // 편집 화면 높이 계산에 넣는다
@@ -532,7 +535,10 @@ function buildGuide() {
   const g = document.createElement('section'); g.id = 'stepGuide'; g.className = 'sguide'; g.setAttribute('aria-label', '이 단계 안내');
   $('main.col.center').prepend(g);
   const r = document.createElement('section'); r.id = 'reviewPanel'; r.hidden = true; r.setAttribute('aria-label', '검수 점검표');
-  $('aside.col.right').prepend(r);
+  // 한 줄 화면(980px 이하)에서는 오른쪽 창이 미리보기·타임라인 아래로 내려가므로, 점검표를 안내 카드 바로 밑에 둔다
+  const narrow = matchMedia('(max-width: 980px)');
+  const place = () => { if (narrow.matches) g.after(r); else $('aside.col.right').prepend(r); };
+  place(); narrow.addEventListener('change', place);
   const onClick = e => {
     const chip = e.target.closest('[data-cut]'); if (chip) return goFix(chip.dataset.go, chip.dataset.cut);
     const b = e.target.closest('[data-g]'); if (b && !b.disabled) guideAct(b.dataset.g, b);
