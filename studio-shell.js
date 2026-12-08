@@ -310,7 +310,7 @@ async function shellInit() {
   const home = document.createElement('button');
   home.type = 'button'; home.id = 'homeBtn'; home.className = 'b ghost sm'; home.title = '대시보드 — 프로젝트 목록·새로 만들기'; home.textContent = '⌂ 홈';
   document.querySelector('header.bar .brand').before(home); home.onclick = openDash;
-  buildStepBar(); buildGuide(); applyStep();
+  buildStepBar(); buildGuide(); buildSettingsTabs(); applyStep();
   await lpLoad();
   openDash();
 }
@@ -318,7 +318,7 @@ async function shellInit() {
 /* =========================================================
    단계별 제작 스튜디오: 단계 막대 (5단계)
    - 단계를 고르면 .app[data-step] 으로 그 단계에 필요한 왼쪽 구역·오른쪽 탭만 보인다 (CSS)
-   - 버튼·입력은 기존 것 그대로라 기능은 바뀌지 않는다. '모든 도구 보기'를 켜면 예전 화면 전체
+   - 버튼·입력은 기존 것 그대로라 기능은 바뀌지 않는다. 전문가 모드는 예전처럼 모든 창·탭을 보여 준다
    - 진행 표시는 프로젝트 데이터로만 센다
    ========================================================= */
 const STEPS = [
@@ -330,7 +330,13 @@ const STEPS = [
   { k: 'review', n: '검수·내보내기', sk: ['cuts'], tabs: null }, // 검수 화면은 6단계에서. 지금은 모든 탭
 ];
 const SHELL_KEY = 'mms-shell';
-const shellPrefs = (() => { try { return Object.assign({ step: 'setup', all: false }, JSON.parse(localStorage.getItem(SHELL_KEY) || 'null')); } catch (e) { return { step: 'setup', all: false }; } })();
+const shellPrefs = (() => {
+  let o; try { o = JSON.parse(localStorage.getItem(SHELL_KEY) || 'null') || {}; } catch (e) { o = {}; }
+  const level = o.level === 'pro' || o.level === 'easy' ? o.level : (o.all ? 'pro' : 'easy'); // 예전 '모든 도구 보기'를 켜 두었으면 전문가로
+  return { step: o.step || 'setup', level };
+})();
+/* 초보자: 단계에 필요한 창·탭만 + 자세한 안내. 전문가: 모든 창·탭 + 한 줄 안내 (단계 막대는 바로가기) */
+const isPro = () => shellPrefs.level === 'pro';
 const saveShellPrefs = () => { try { localStorage.setItem(SHELL_KEY, JSON.stringify(shellPrefs)); } catch (e) { /* 기억만 못 함 */ } };
 const stepOf = k => STEPS.find(s => s.k === k) || STEPS[0];
 
@@ -348,32 +354,40 @@ function renderStepBar() {
   const bar = document.getElementById('stepBar'); if (!bar) return;
   const cur = shellPrefs.step;
   $('#stepList', bar).innerHTML = STEPS.map((s, i) => {
-    const st = stepStatus(s.k), on = s.k === cur && !shellPrefs.all && view === 'make'; // 인쇄 배치 화면에서는 고른 단계가 없다
+    const st = stepStatus(s.k), on = s.k === cur && view === 'make'; // 인쇄 배치 화면에서는 고른 단계가 없다
     return `<li><button type="button" data-step="${s.k}" aria-current="${on ? 'step' : 'false'}" class="${st.done ? 'done' : ''}">
       <span class="sn">${st.done ? '✓' : i + 1}</span><span class="st"><b>${s.n}</b><small>${esc(st.text)}</small></span></button></li>`;
   }).join('');
-  $('#stepAll', bar).setAttribute('aria-pressed', String(!!shellPrefs.all));
+  $$('#stepLevel button', bar).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lv === shellPrefs.level)));
 }
 function applyStep() {
   const app = $('.app'), s = stepOf(shellPrefs.step);
-  if (shellPrefs.all) delete app.dataset.step; else app.dataset.step = s.k;
-  document.body.dataset.step = shellPrefs.all ? 'all' : s.k;
-  if (!shellPrefs.all && s.tabs && s.tabs.length && !s.tabs.includes(tab)) setTab(s.tabs[0]); // 이 단계에서 보이는 탭으로
+  if (isPro()) delete app.dataset.step; else app.dataset.step = s.k;
+  document.body.dataset.step = s.k; document.body.dataset.level = shellPrefs.level;
+  if (!isPro() && s.tabs && s.tabs.length && !s.tabs.includes(tab)) setTab(s.tabs[0]); // 이 단계에서 보이는 탭으로
   renderStepBar(); renderGuide();
   if (view === 'make') { fitStage(); requestDraw(); }
 }
 function setStep(k) {
-  shellPrefs.step = stepOf(k).k; shellPrefs.all = false; saveShellPrefs();
+  const s = stepOf(k); shellPrefs.step = s.k; saveShellPrefs();
   if (view === 'print') setView('make');
+  if (isPro() && s.tabs && s.tabs.length && !s.tabs.includes(tab)) setTab(s.tabs[0]); // 전문가는 창을 숨기지 않고 그 단계의 탭으로 옮겨만 준다
   applyStep();
+}
+function setLevel(lv) {
+  if (lv !== 'easy' && lv !== 'pro' || lv === shellPrefs.level) return;
+  shellPrefs.level = lv; saveShellPrefs(); applyStep();
+  toast(lv === 'pro' ? '전문가 모드: 모든 창과 탭을 보여 줍니다' : '초보자 모드: 이 단계에 필요한 것만 보여 줍니다');
 }
 function buildStepBar() {
   const bar = document.createElement('nav'); bar.id = 'stepBar'; bar.setAttribute('aria-label', '제작 단계');
-  bar.innerHTML = '<ol id="stepList"></ol><button type="button" class="db ghost" id="stepAll" aria-pressed="false" title="단계와 상관없이 모든 창과 탭을 보여 줍니다 (예전 화면)">모든 도구 보기</button>';
+  bar.innerHTML = '<ol id="stepList"></ol><div id="stepLevel" role="group" aria-label="화면 모드">'
+    + '<button type="button" data-lv="easy" aria-pressed="true" title="단계마다 필요한 창과 탭만 보이고 안내를 자세히 보여 줍니다">초보자</button>'
+    + '<button type="button" data-lv="pro" aria-pressed="false" title="모든 창과 탭을 한 화면에 보여 주고 안내는 한 줄로 줄입니다. 단계 막대는 바로가기로 씁니다">전문가</button></div>';
   document.querySelector('header.bar').after(bar);
   bar.addEventListener('click', e => {
     const b = e.target.closest('#stepList button[data-step]'); if (b) return setStep(b.dataset.step);
-    if (e.target.closest('#stepAll')) { shellPrefs.all = !shellPrefs.all; saveShellPrefs(); applyStep(); }
+    const lv = e.target.closest('#stepLevel button'); if (lv) setLevel(lv.dataset.lv);
   });
   document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setTimeout(() => { renderStepBar(); renderGuide(); }, 0))); // 제작·인쇄 배치 전환
   if (typeof headerRO !== 'undefined') headerRO.observe(bar); // 편집 화면 높이 계산에 넣는다
@@ -459,10 +473,10 @@ function guideBody(k) {
 }
 function renderGuide() {
   const el = document.getElementById('stepGuide'); if (!el) return;
-  const show = !shellPrefs.all && view === 'make'; el.hidden = !show; if (!show) return;
+  const show = view === 'make'; el.hidden = !show; if (!show) return;
   const k = shellPrefs.step, s = stepOf(k), i = STEPS.indexOf(s), b = guideBody(k), folded = !!guidePrefs[k];
   const focused = el.contains(document.activeElement) && document.activeElement.id === 'gAddN' ? document.activeElement.value : null;
-  el.className = 'sguide' + (folded ? ' folded' : '');
+  el.className = 'sguide' + (folded ? ' folded' : '') + (isPro() ? ' pro' : '');
   el.innerHTML = `<div class="gh"><b>${i + 1}. ${s.n}</b><span class="gstat">${esc(b.status)}</span>
       <span class="gnav">${i < STEPS.length - 1 ? `<button type="button" class="db ghost" data-g="next">다음: ${STEPS[i + 1].n} →</button>` : ''}<button type="button" class="db ghost gfold" data-g="fold" aria-expanded="${!folded}">${folded ? '안내 펼치기' : '접기'}</button></span></div>
     <div class="gbody"><p>${GUIDE_TEXT[k]}</p>${b.chips ? `<div class="gchips">${b.chips}</div>` : ''}<div class="gacts">${b.acts}</div>${b.note ? `<p class="gnote">${esc(b.note)}</p>` : ''}</div>`;
@@ -505,7 +519,7 @@ function guideAct(a, btn) {
 /* 검수 단계: 오른쪽 창에 점검표 */
 function renderReview() {
   const el = document.getElementById('reviewPanel'); if (!el) return;
-  const on = !shellPrefs.all && shellPrefs.step === 'review'; el.hidden = !on; if (!on) return;
+  const on = shellPrefs.step === 'review' && view === 'make'; el.hidden = !on; if (!on) return;
   const iss = projectIssues(), [w, h] = canvasDimensions(P), dur = totalDur();
   const q = typeof exportQuality === 'function' ? EXPORT_QUALITY[exportQuality()] : null, mb = typeof exportBitrate === 'function' ? exportBitrate() / 8 / 1e6 * dur : 0;
   const row = x => `<li class="${x.n ? (x.must ? 'bad' : 'warn') : 'ok'}"><div class="rh"><span class="ri">${x.n ? (x.must ? '!' : '·') : '✓'}</span><b>${esc(x.label)}</b><em>${x.n ? x.n + (x.k === 'noVoice' || x.k === 'stale' ? '개' : '컷') : '없음'}</em></div>${x.n ? `<div class="gchips">${chipsHTML(x.cuts, x.step)}</div>` : ''}</li>`;
@@ -525,4 +539,47 @@ function buildGuide() {
   };
   g.addEventListener('click', onClick); r.addEventListener('click', onClick);
   g.addEventListener('keydown', e => { if (e.target.id === 'gAddN' && e.key === 'Enter') { e.preventDefault(); guideAct('addCuts'); } });
+}
+
+/* =========================================================
+   설정 화면: 기본 / 고급 (7단계)
+   - 입력칸은 옮기지 않고 data-lv 표시만 붙인다. data-s 키·id·저장 방식(fillSettings/readSettings)은 그대로
+   - 고급: API 키·모델·서버 주소·단가·연결 확인. 기본: 연결 방식·엔진 순서·음성 기본값
+   ========================================================= */
+const SET_ADV = ['apiBase', 'maxRefs', 'oaKey', 'oaModel', 'oaSize', 'oaQuality', 'gmKey', 'gmModel', 'gmAspect', 'klAK', 'klSK', 'klBase', 'klModel', 'klFetchProxy',
+  'elVoice', 'tcVoice', 'tcModel', 'gcVoice', 'gmVoice', 'gmTtsModel', 'ttsModel', 'elModel', 'cDirect', 'directQuality', 'cTts', 'stsModel', 'stsDenoise', 'cSts', 'cSfx', 'cMusic', 'cOa', 'cGm', 'cKlStd', 'cKlPro'];
+function setSettingsTab(t) {
+  const d = document.getElementById('dlgSet'); if (!d) return;
+  d.dataset.tab = t;
+  $$('#setTabs button', d).forEach(b => b.setAttribute('aria-selected', String(b.dataset.st === t)));
+  setDirectHint();
+}
+/* 직접 모드인데 기본 화면이면 키를 어디에 넣는지 알려 준다 */
+function setDirectHint() {
+  const d = document.getElementById('dlgSet'), h = document.getElementById('setKeyHint'); if (!d || !h) return;
+  h.hidden = !(d.dataset.tab === 'basic' && $('[data-s="mode"]', d).value === 'direct');
+}
+function buildSettingsTabs() {
+  const d = document.getElementById('dlgSet'); if (!d) return;
+  const body = $('.dlg-b', d), lab = k => $(`[data-s="${k}"]`, d)?.closest('label');
+  SET_ADV.forEach(k => { const l = lab(k); if (l) l.dataset.lv = 'adv'; });
+  // 통째로 고급인 묶음
+  $$('fieldset', d).forEach(fs => { const lg = fs.querySelector('legend')?.textContent || ''; if (/^(OpenAI|Gemini|Kling|비용 추정)/.test(lg)) fs.dataset.lv = 'adv'; });
+  const g2 = lab('stsModel')?.parentElement; if (g2) g2.dataset.lv = 'adv'; // 목소리 변환·효과음·음악 단가 줄
+  // 기본 화면에 남길 것
+  ['mode', 'provider', 'ttsEngine', 'ttsVoice', 'autoEmo', 'directHint', 'ttsSpeed', 'ttsInstr'].forEach(k => { const l = lab(k); if (l) l.dataset.lv = 'basic'; });
+  const pw = $('#pwIn', d)?.closest('label'); if (pw) pw.dataset.lv = 'basic';
+  $$('fieldset > p.note', d).forEach(p => { if (!p.closest('[data-lv="adv"]')) p.dataset.lv = 'basic'; });
+  $$('[data-test]', d).forEach(b => { b.dataset.lv = b.dataset.test === 'server' ? 'basic' : 'adv'; });
+  const tabs = document.createElement('div'); tabs.id = 'setTabs'; tabs.setAttribute('role', 'tablist');
+  tabs.innerHTML = '<button type="button" role="tab" data-st="basic">기본 설정</button><button type="button" role="tab" data-st="adv">고급 설정 <small>API 키 · 모델 · 단가</small></button>';
+  body.prepend(tabs);
+  const hint = document.createElement('p'); hint.id = 'setKeyHint'; hint.className = 'note warn'; hint.hidden = true;
+  hint.innerHTML = '직접 모드: 키가 이 브라우저에 저장되고 각 API로 직접 전송됩니다. 혼자 테스트할 때만 쓰세요. <button type="button" class="b ghost sm" data-st="adv">고급 설정에서 API 키 넣기 →</button>';
+  const warn = $('#directWarn', d); warn.dataset.lv = 'adv'; warn.before(hint); // 기본 화면에서는 이 안내 하나로
+  d.addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (b) { e.preventDefault(); setSettingsTab(b.dataset.st); } });
+  $('[data-s="mode"]', d).addEventListener('change', setDirectHint);
+  // 열 때 초보자는 기본부터, 전문가는 고급부터 (fillSettings 다음에 돈다)
+  $('#setBtn').addEventListener('click', () => setSettingsTab(isPro() ? 'adv' : 'basic'));
+  setSettingsTab('basic');
 }

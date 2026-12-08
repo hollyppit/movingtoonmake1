@@ -96,8 +96,11 @@ body.dash-on { overflow: hidden; }
 #stepList .st b { font-size: .82rem; font-weight: 600; white-space: nowrap; }
 #stepList .st small { font-size: .7rem; color: var(--ink-3); white-space: nowrap; }
 #stepList button[aria-current=step] .st small { color: #C9D6F0; }
-#stepAll { flex: none; min-height: 30px; padding: 4px 10px; font-size: .78rem; }
-#stepAll[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+#stepLevel { flex: none; display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+#stepLevel button { min-height: 30px; padding: 4px 12px; border: 0; background: var(--panel); color: var(--ink-2); font-size: .78rem; cursor: pointer; white-space: nowrap; }
+#stepLevel button + button { border-left: 1px solid var(--line); }
+#stepLevel button:hover { background: var(--bg-2); }
+#stepLevel button[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 600; }
 
 /* 단계별로 보일 것: 왼쪽 구역 (그 단계에 쓰지 않는 구역만 숨긴다) */
 .app[data-step=setup] .left > [data-sk=cuts], .app[data-step=setup] .left > [data-rz=cuts],
@@ -135,6 +138,10 @@ body.dash-on { overflow: hidden; }
 .sguide .gnav .db { min-height: 28px; padding: 3px 10px; font-size: .78rem; }
 .sguide .gbody { display: grid; gap: 8px; }
 .sguide.folded .gbody { display: none; }
+/* 전문가: 설명 글 없이 상태와 버튼만 */
+.sguide.pro { padding: 6px 10px; gap: 4px; border-left-color: var(--navy); }
+.sguide.pro .gbody > p, .sguide.pro .gnote { display: none; }
+.sguide.pro .gacts .db { min-height: 28px; padding: 3px 10px; font-size: .78rem; }
 .sguide p { margin: 0; font-size: .82rem; color: var(--ink-2); }
 .sguide .gnote { font-size: .76rem; color: var(--ink-3); }
 .gacts { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -165,3 +172,11 @@ body.dash-on { overflow: hidden; }
 .rinfo dt { color: var(--ink-3); }
 .rinfo dd { margin: 0; }
 .app[data-step=review] .right > .tabs, .app[data-step=review] #insp { display: none; }
+
+/* 설정: 기본 / 고급 */
+#setTabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+#setTabs button { padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font-size: .86rem; cursor: pointer; margin-bottom: -1px; }
+#setTabs button small { font-size: .72rem; color: var(--ink-3); margin-left: 4px; }
+#setTabs button[aria-selected=true] { border-bottom-color: var(--accent); color: var(--navy); font-weight: 600; }
+#dlgSet[data-tab=basic] [data-lv=adv], #dlgSet[data-tab=adv] [data-lv=basic] { display: none !important; }
+#setKeyHint .b { margin-left: 6px; }
