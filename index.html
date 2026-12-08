@@ -1510,7 +1510,7 @@ function histGo(d) {
   if (to < 0 || to >= HIST.stack.length) return toast(d < 0 ? '더 이상 되돌릴 수 없습니다' : '다시 할 내용이 없습니다');
   stop();
   const cur = P, nx = migrate(JSON.parse(HIST.stack[to]));
-  nx.log = cur.log; nx.keys = cur.keys; // 비용 기록·업로드 키는 되돌리지 않는다
+  nx.log = cur.log; nx.keys = cur.keys; nx.localId = cur.localId; // 비용 기록·업로드 키·이 브라우저 안의 프로젝트 번호는 되돌리지 않는다
   nx.panels.forEach(p => { const c = cur.panels.find(x => x.id === p.id); if (c) p.job = c.job; }); // 진행 중인 생성 작업 상태 유지
   P = nx; HIST.owner = P; HIST.idx = to; HIST.stack[to] = projJSON();
   if (!P.panels.some(p => p.id === sel)) sel = P.panels[0].id;

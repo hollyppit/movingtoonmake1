@@ -29,7 +29,11 @@ function lpMeta(pr) { return { title: pr.title || '새 무빙툰', aspect: pr.as
 
 async function lpLoad() {
   try { LP.index = (await DB.get('kv', LP_INDEX)) || []; } catch (e) { LP.index = []; }
-  if (!P.localId) { P.localId = uid(); save(); } // 예전부터 있던 프로젝트도 목록에 올린다 (데이터는 그대로)
+  if (!P.localId) { // 예전부터 있던 프로젝트도 목록에 올린다 (데이터는 그대로)
+    P.localId = uid();
+    if (HIST.owner === P && HIST.stack.length) HIST.stack[HIST.idx] = projJSON(); // 번호 붙이기는 되돌리기 단계가 아니다: 기록의 출발점을 바꾼다
+    flushLocal();
+  }
   if (!lpEntry(P.localId)) LP.index.unshift({ id: P.localId, created: Date.now(), updated: Date.now(), ...lpMeta(P) });
   LP.sig = hash(projJSON()).toString(36);
   LP.ready = true; lpRebuildShared(); await lpSaveIndex();
