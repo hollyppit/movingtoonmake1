@@ -42,7 +42,7 @@ function lpTouch(json) {
   LP.touchT = setTimeout(() => {
     let e = lpEntry(P.localId); if (!e) { e = { id: P.localId, created: Date.now() }; LP.index.unshift(e); }
     Object.assign(e, lpMeta(P), { updated: Date.now() }); lpSaveIndex(); if (dashOpen()) renderDash();
-    renderStepBar();
+    renderStepBar(); renderGuide();
   }, 800);
 }
 async function lpThumbOfActive() {
@@ -78,7 +78,7 @@ function lpActivate(pr) {
   scrubT = panelDur(P.panels[0]); LP.thumbSig = ''; LP.thumb = '';
   if (view === 'print') setView('make');
   LP.sig = hash(projJSON()).toString(36); // 열기만 해서는 수정 시각이 바뀌지 않게
-  save(); flushLocal(); renderAll(); updateCost(); lpRebuildShared(); renderStepBar();
+  save(); flushLocal(); renderAll(); updateCost(); lpRebuildShared(); renderStepBar(); renderGuide();
   if (P.panels.some(p => p.job?.status === 'processing')) ensurePolling();
 }
 function lpAdd(pr) { // 목록에 새 항목
@@ -310,7 +310,7 @@ async function shellInit() {
   const home = document.createElement('button');
   home.type = 'button'; home.id = 'homeBtn'; home.className = 'b ghost sm'; home.title = '대시보드 — 프로젝트 목록·새로 만들기'; home.textContent = '⌂ 홈';
   document.querySelector('header.bar .brand').before(home); home.onclick = openDash;
-  buildStepBar(); applyStep();
+  buildStepBar(); buildGuide(); applyStep();
   await lpLoad();
   openDash();
 }
@@ -359,7 +359,7 @@ function applyStep() {
   if (shellPrefs.all) delete app.dataset.step; else app.dataset.step = s.k;
   document.body.dataset.step = shellPrefs.all ? 'all' : s.k;
   if (!shellPrefs.all && s.tabs && s.tabs.length && !s.tabs.includes(tab)) setTab(s.tabs[0]); // 이 단계에서 보이는 탭으로
-  renderStepBar();
+  renderStepBar(); renderGuide();
   if (view === 'make') { fitStage(); requestDraw(); }
 }
 function setStep(k) {
@@ -375,6 +375,154 @@ function buildStepBar() {
     const b = e.target.closest('#stepList button[data-step]'); if (b) return setStep(b.dataset.step);
     if (e.target.closest('#stepAll')) { shellPrefs.all = !shellPrefs.all; saveShellPrefs(); applyStep(); }
   });
-  document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setTimeout(renderStepBar, 0))); // 제작·인쇄 배치 전환
+  document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setTimeout(() => { renderStepBar(); renderGuide(); }, 0))); // 제작·인쇄 배치 전환
   if (typeof headerRO !== 'undefined') headerRO.observe(bar); // 편집 화면 높이 계산에 넣는다
+}
+
+/* =========================================================
+   단계별 안내 카드 · 검수 점검표 (6단계)
+   - 버튼은 모두 기존 기능을 그대로 부른다 (bulkImages, bulkVideos, openCast, openFitDialog, exportVideo…)
+   - 서버가 필요한 AI 기능은 서버 모드가 아니면 눌리지 않게 하고 그 이유를 적는다
+   - 수치는 프로젝트 데이터로만 센다
+   ========================================================= */
+const GUIDE_TEXT = {
+  setup: '작품의 기본을 정합니다. 화풍 설명과 레퍼런스는 모든 컷의 그림체를 맞추는 데 쓰입니다. 캐릭터는 나중에 등록해도 됩니다.',
+  story: '컷을 만들고 장면을 적습니다. 대본이 있으면 필요한 만큼 빈 컷을 만든 뒤 ‘대본 자동 분배’로 대사를 컷에 나눠 넣으세요.',
+  art: '컷마다 그림을 만듭니다. 장면 설명이 있는 컷만 만들어지며, 이전 그림은 버전으로 남습니다.',
+  dub: '대사를 넣고 읽는 사람을 정한 뒤 음성을 만듭니다. 말풍선은 미리보기에서 끌어서 옮기고 크기를 바꿉니다.',
+  video: '그림을 움직이는 영상으로 만들고 소리를 입힙니다. 영상화는 선택 사항이라, 그림만 있는 컷도 카메라 움직임으로 내보낼 수 있습니다.',
+  review: '빠진 것이 없는지 확인하고 결과물을 내보냅니다. 점검표의 컷 번호를 누르면 그 컷을 고치는 단계로 갑니다.',
+};
+const guidePrefs = (() => { try { return JSON.parse(localStorage.getItem('mms-guide') || '{}'); } catch (e) { return {}; } })();
+const srvOnly = () => (isServer() ? '' : ' disabled title="서버 모드에서만 됩니다 (설정 → 연결)"');
+const cutNo = p => P.panels.indexOf(p) + 1;
+const dubLinesAll = () => P.panels.flatMap(p => p.overlays.filter(o => String(o.text || '').trim() && o.kind !== 'caption').map(o => ({ p, o })));
+/* 점검: 단계마다 무엇이 빠졌나 */
+function projectIssues() {
+  const ps = P.panels, lines = dubLinesAll();
+  return [
+    { k: 'noScene', step: 'story', label: '장면 설명이 없는 컷', cuts: ps.filter(p => !String(p.prompt || '').trim() && !hasSketch(p) && !curAsset(p)), must: false },
+    { k: 'noImg', step: 'art', label: '그림이 없는 컷', cuts: ps.filter(p => !curAsset(p) && !usesClip(p)), must: true },
+    { k: 'busy', step: 'art', label: '그림·영상을 만드는 중인 컷', cuts: ps.filter(p => p._busy || p._ebusy || jobActive(p)), must: true },
+    { k: 'noLine', step: 'dub', label: '대사가 없는 컷 (일부러 비운 컷이면 괜찮습니다)', cuts: ps.filter(p => !p.overlays.some(o => String(o.text || '').trim())), must: false },
+    { k: 'noVoice', step: 'dub', label: '음성이 없는 대사', cuts: [...new Set(lines.filter(x => !x.o.voice).map(x => x.p))], count: lines.filter(x => !x.o.voice).length, must: true },
+    { k: 'stale', step: 'dub', label: '글을 고친 뒤 다시 만들어야 하는 음성', cuts: [...new Set(lines.filter(x => x.o.voice && voiceStale(x.o)).map(x => x.p))], count: lines.filter(x => x.o.voice && voiceStale(x.o)).length, must: true },
+    { k: 'noClip', step: 'video', label: '영상화하지 않은 컷 (그림 + 카메라 움직임으로 나갑니다)', cuts: ps.filter(p => curAsset(p) && !usesClip(p)), must: false },
+  ].map(x => ({ ...x, n: x.count ?? x.cuts.length }));
+}
+function goFix(step, id) { if (id) selectPanel(id); setStep(step); }
+function chipsHTML(cuts, step) {
+  const max = 12, list = cuts.slice(0, max).map(p => `<button type="button" class="gchip" data-go="${step}" data-cut="${p.id}" title="컷 ${cutNo(p)}로 가기">컷 ${cutNo(p)}</button>`).join('');
+  return list + (cuts.length > max ? `<span class="gmore">외 ${cuts.length - max}개</span>` : '');
+}
+function guideBody(k) {
+  const ps = P.panels, n = ps.length, iss = Object.fromEntries(projectIssues().map(x => [x.k, x]));
+  const [w, h] = canvasDimensions(P);
+  if (k === 'setup') return {
+    status: `캐릭터 ${P.chars.length}명 · 화풍 레퍼런스 ${(P.style.refs || []).length}장 · ${w}×${h}`,
+    acts: `<button type="button" class="db primary" data-g="addChar">＋ 캐릭터 추가</button><button type="button" class="db" data-g="styleUp">화풍 레퍼런스 올리기</button><button type="button" class="db" data-g="size">화면 크기 바꾸기</button>`,
+  };
+  if (k === 'story') return {
+    status: `컷 ${n}개` + (iss.noScene.n ? ` · 장면 설명이 없는 컷 ${iss.noScene.n}개` : ' · 모든 컷에 장면이 있습니다'),
+    chips: iss.noScene.n ? chipsHTML(iss.noScene.cuts, 'story') : '',
+    acts: `<span class="gadd"><input type="number" id="gAddN" min="1" max="60" value="4" aria-label="추가할 컷 수"><button type="button" class="db primary" data-g="addCuts">빈 컷 추가</button></span><button type="button" class="db" data-g="cutsUp">이미지로 컷 만들기</button><button type="button" class="db" data-g="pad">이 컷 스케치</button><button type="button" class="db" data-g="fill"${srvOnly()}>대본 자동 분배</button><button type="button" class="db" data-g="arc"${srvOnly()}>이야기 흐름</button>`,
+  };
+  if (k === 'art') {
+    const todo = ps.filter(p => !curAsset(p) && !p._busy && String(p.prompt || '').trim());
+    return {
+      status: `그림 ${n - iss.noImg.n}/${n}` + (iss.busy.n ? ` · 만드는 중 ${iss.busy.n}` : '') + (bulkImg ? ` · 일괄 ${bulkImg.done}/${bulkImg.total}` : ''),
+      chips: iss.noImg.n ? chipsHTML(iss.noImg.cuts, 'art') : '',
+      acts: `<button type="button" class="db primary" data-g="bulkImg"${todo.length && !bulkImg ? '' : ' disabled'}>그림 없는 컷 ${todo.length}개 만들기</button><button type="button" class="db" data-g="genCur">이 컷 그림 만들기</button><button type="button" class="db" data-g="fit">화면에 맞추기</button><button type="button" class="db" data-g="wizard"${srvOnly()}>자동 편집 마법사</button>`,
+      note: iss.noImg.n > todo.length ? '장면 설명이 없는 컷은 일괄 만들기에서 빠집니다. 콘티·대본 단계에서 장면을 적어 주세요.' : '',
+    };
+  }
+  if (k === 'dub') {
+    const lines = dubLinesAll(), v = lines.filter(x => x.o.voice).length;
+    return {
+      status: (lines.length ? `대사 ${lines.length}개 · 음성 ${v}/${lines.length}` : '아직 대사가 없습니다') + (iss.stale.n ? ` · 다시 만들 음성 ${iss.stale.n}` : '') + (iss.noLine.n ? ` · 대사 없는 컷 ${iss.noLine.n}` : ''),
+      chips: iss.noVoice.n ? chipsHTML(iss.noVoice.cuts, 'dub') : '',
+      acts: `<button type="button" class="db primary" data-g="lines">이 컷에 대사 넣기</button><button type="button" class="db" data-g="cast">읽는 사람 정하기 · 음성 한꺼번에</button><button type="button" class="db" data-g="voiceCur">이 컷 음성 만들기</button>`,
+    };
+  }
+  if (k === 'video') {
+    const todo = ps.filter(p => curAsset(p) && !usesClip(p) && !jobActive(p) && !vq.includes(p.id)), c = ps.filter(usesClip).length, j = ps.filter(jobActive).length + vq.length;
+    return {
+      status: `영상 ${c}/${n}` + (j ? ` · 만드는 중·대기 ${j}` : '') + ` · 전체 길이 ${dashMmss(totalDur())}` + ` · 배경음악·효과음 ${audTracks().length}개`,
+      acts: `<button type="button" class="db primary" data-g="playAll">▶ 전체 재생</button><button type="button" class="db" data-g="bulkVid"${todo.length ? '' : ' disabled'}>영상 없는 컷 ${todo.length}개 영상화</button><button type="button" class="db" data-g="bgm">배경음악·효과음 파일 넣기</button><button type="button" class="db" data-g="sfxAI"${srvOnly()}>AI 효과음 추천</button><button type="button" class="db" data-g="score"${srvOnly()}>AI 배경음악</button>`,
+    };
+  }
+  const must = projectIssues().filter(x => x.must && x.n).length;
+  return {
+    status: must ? `확인할 항목 ${must}개 · 점검표를 보세요` : '꼭 고칠 항목이 없습니다',
+    acts: `<button type="button" class="db primary" data-g="exportVideo">영상 내보내기 (MP4)</button><button type="button" class="db" data-g="playAll">▶ 전체 재생</button><button type="button" class="db" data-g="cutExport">컷 이미지 · PSD · 클립</button><button type="button" class="db" data-g="print">인쇄용 페이지</button><button type="button" class="db" data-g="backup">백업 파일</button>`,
+  };
+}
+function renderGuide() {
+  const el = document.getElementById('stepGuide'); if (!el) return;
+  const show = !shellPrefs.all && view === 'make'; el.hidden = !show; if (!show) return;
+  const k = shellPrefs.step, s = stepOf(k), i = STEPS.indexOf(s), b = guideBody(k), folded = !!guidePrefs[k];
+  const focused = el.contains(document.activeElement) && document.activeElement.id === 'gAddN' ? document.activeElement.value : null;
+  el.className = 'sguide' + (folded ? ' folded' : '');
+  el.innerHTML = `<div class="gh"><b>${i + 1}. ${s.n}</b><span class="gstat">${esc(b.status)}</span>
+      <span class="gnav">${i < STEPS.length - 1 ? `<button type="button" class="db ghost" data-g="next">다음: ${STEPS[i + 1].n} →</button>` : ''}<button type="button" class="db ghost gfold" data-g="fold" aria-expanded="${!folded}">${folded ? '안내 펼치기' : '접기'}</button></span></div>
+    <div class="gbody"><p>${GUIDE_TEXT[k]}</p>${b.chips ? `<div class="gchips">${b.chips}</div>` : ''}<div class="gacts">${b.acts}</div>${b.note ? `<p class="gnote">${esc(b.note)}</p>` : ''}</div>`;
+  if (focused !== null) { const n = $('#gAddN', el); n.value = focused; n.focus(); }
+  renderReview();
+}
+function guideAct(a, btn) {
+  const p = selPanel();
+  const act = {
+    next: () => setStep(STEPS[STEPS.findIndex(s => s.k === shellPrefs.step) + 1].k),
+    fold: () => { guidePrefs[shellPrefs.step] = !guidePrefs[shellPrefs.step]; try { localStorage.setItem('mms-guide', JSON.stringify(guidePrefs)); } catch (e) {} renderGuide(); fitStage(); requestDraw(); },
+    addChar: () => $('#addChar').click(),
+    styleUp: () => $('#styleUp').click(),
+    size: () => openCanvasSize(),
+    addCuts: () => { const k = clamp(Math.round(+$('#gAddN').value || 0), 1, 60); for (let i = 0; i < k; i++) $('#addPanel').click(); toast(`빈 컷 ${k}개를 추가했습니다`); },
+    cutsUp: () => $('#cutsUp').click(),
+    pad: () => openPad(p),
+    fill: () => { const el = $('#aiEdit'); if (el.hidden) $('#aiEditBtn').click(); $('#aiFill').open = true; $('#fillScript').focus(); $('#aiFill').scrollIntoView({ block: 'nearest' }); },
+    arc: () => openArc(),
+    bulkImg: () => { SELECT.clear(); P.panels.filter(x => !curAsset(x) && !x._busy && String(x.prompt || '').trim()).forEach(x => SELECT.add(x.id)); renderPanels(); bulkImages('gen'); },
+    genCur: () => { if (tab !== 'img') setTab('img'); const g = $('#genBtn'); if (g && !g.disabled) g.click(); else toast('이미지 탭에서 장면 설명을 적은 뒤 만드세요'); },
+    fit: () => openFitDialog(),
+    wizard: () => openWizard(),
+    lines: () => { if (tab !== 'text') setTab('text'); const t = $('#bulkText'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } },
+    cast: () => openCast(),
+    voiceCur: () => genVoicesForPanel(p),
+    playAll: () => play('all', { from: 0 }),
+    bulkVid: () => { SELECT.clear(); P.panels.filter(x => curAsset(x) && !usesClip(x) && !jobActive(x) && !vq.includes(x.id)).forEach(x => SELECT.add(x.id)); renderPanels(); bulkVideos(); },
+    bgm: () => $('#bgmFile').click(),
+    sfxAI: () => openSfxAI(),
+    score: () => openScore(),
+    exportVideo: () => exportVideo(),
+    cutExport: () => openCutExport(),
+    print: () => { setView('print'); renderStepBar(); renderGuide(); },
+    backup: () => exportBackup(),
+  }[a];
+  if (!act) return;
+  Promise.resolve(act(btn)).finally(() => setTimeout(() => { renderStepBar(); renderGuide(); }, 0)); // 결과를 바로 반영
+}
+/* 검수 단계: 오른쪽 창에 점검표 */
+function renderReview() {
+  const el = document.getElementById('reviewPanel'); if (!el) return;
+  const on = !shellPrefs.all && shellPrefs.step === 'review'; el.hidden = !on; if (!on) return;
+  const iss = projectIssues(), [w, h] = canvasDimensions(P), dur = totalDur();
+  const q = typeof exportQuality === 'function' ? EXPORT_QUALITY[exportQuality()] : null, mb = typeof exportBitrate === 'function' ? exportBitrate() / 8 / 1e6 * dur : 0;
+  const row = x => `<li class="${x.n ? (x.must ? 'bad' : 'warn') : 'ok'}"><div class="rh"><span class="ri">${x.n ? (x.must ? '!' : '·') : '✓'}</span><b>${esc(x.label)}</b><em>${x.n ? x.n + (x.k === 'noVoice' || x.k === 'stale' ? '개' : '컷') : '없음'}</em></div>${x.n ? `<div class="gchips">${chipsHTML(x.cuts, x.step)}</div>` : ''}</li>`;
+  el.innerHTML = `<h3>검수 점검표</h3><ul class="rlist">${iss.map(row).join('')}</ul>
+    <h3>내보낼 결과</h3><dl class="rinfo"><dt>길이</dt><dd>${dashMmss(dur)} (${dur.toFixed(1)}초) · 컷 ${P.panels.length}개</dd><dt>크기</dt><dd>${w}×${h}px · 30fps</dd>
+    ${q ? `<dt>화질</dt><dd>${q.name} · 예상 약 ${mb < 1000 ? Math.max(1, Math.round(mb)) + 'MB' : (mb / 1000).toFixed(1) + 'GB'}</dd>` : ''}<dt>소리</dt><dd>대사 음성 ${dubLinesAll().filter(x => x.o.voice).length}개 · 배경음악·효과음 ${audTracks().length}개</dd></dl>
+    <p class="dnote">빨간 항목은 영상에서 비거나 소리가 빠지는 부분입니다. 회색 항목은 일부러 그렇게 했다면 그대로 두어도 됩니다.</p>`;
+}
+function buildGuide() {
+  const g = document.createElement('section'); g.id = 'stepGuide'; g.className = 'sguide'; g.setAttribute('aria-label', '이 단계 안내');
+  $('main.col.center').prepend(g);
+  const r = document.createElement('section'); r.id = 'reviewPanel'; r.hidden = true; r.setAttribute('aria-label', '검수 점검표');
+  $('aside.col.right').prepend(r);
+  const onClick = e => {
+    const chip = e.target.closest('[data-cut]'); if (chip) return goFix(chip.dataset.go, chip.dataset.cut);
+    const b = e.target.closest('[data-g]'); if (b && !b.disabled) guideAct(b.dataset.g, b);
+  };
+  g.addEventListener('click', onClick); r.addEventListener('click', onClick);
+  g.addEventListener('keydown', e => { if (e.target.id === 'gAddN' && e.key === 'Enter') { e.preventDefault(); guideAct('addCuts'); } });
 }

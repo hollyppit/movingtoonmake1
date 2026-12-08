@@ -125,3 +125,43 @@ body.dash-on { overflow: hidden; }
   #stepList button { min-width: 0; padding: 4px 8px; }
   #stepList .st small { display: none; }
 }
+
+/* 단계 안내 카드 (가운데 위) */
+.sguide { width: 100%; max-width: 980px; flex: none; background: var(--panel); border: 1px solid var(--line-2); border-left: 3px solid var(--accent); border-radius: 4px; padding: 8px 12px; display: grid; gap: 6px; }
+.sguide .gh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sguide .gh b { font-size: .9rem; color: var(--navy); white-space: nowrap; }
+.sguide .gstat { font-size: .8rem; color: var(--ink-2); flex: 1; min-width: 160px; }
+.sguide .gnav { display: flex; gap: 6px; margin-left: auto; }
+.sguide .gnav .db { min-height: 28px; padding: 3px 10px; font-size: .78rem; }
+.sguide .gbody { display: grid; gap: 8px; }
+.sguide.folded .gbody { display: none; }
+.sguide p { margin: 0; font-size: .82rem; color: var(--ink-2); }
+.sguide .gnote { font-size: .76rem; color: var(--ink-3); }
+.gacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.gacts .db { min-height: 32px; padding: 5px 12px; font-size: .82rem; }
+.gadd { display: inline-flex; }
+.gadd input { width: 56px; padding: 4px 6px; border: 1px solid var(--line); border-right: 0; border-radius: 4px 0 0 4px; background: var(--panel); }
+.gadd .db { border-radius: 0 4px 4px 0; }
+.gchips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gchip { padding: 2px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--panel-2); font-size: .74rem; color: var(--ink-2); cursor: pointer; }
+.gchip:hover { border-color: var(--accent); color: var(--accent); }
+.gmore { font-size: .74rem; color: var(--ink-3); }
+
+/* 검수 점검표 (오른쪽) */
+#reviewPanel { padding: 16px; display: grid; gap: 12px; align-content: start; }
+#reviewPanel h3 { margin: 4px 0 0; font-size: .92rem; color: var(--navy); letter-spacing: .02em; }
+.rlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rlist li { border: 1px solid var(--line-2); border-radius: 4px; padding: 8px 10px; background: var(--panel); display: grid; gap: 6px; }
+.rlist .rh { display: flex; align-items: center; gap: 8px; font-size: .82rem; }
+.rlist .rh b { font-weight: 500; flex: 1; }
+.rlist .rh em { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rlist .ri { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; font-weight: 700; color: #fff; background: var(--ink-3); }
+.rlist li.ok .ri { background: var(--jade); }
+.rlist li.bad { border-color: rgba(200, 70, 63, .45); }
+.rlist li.bad .ri { background: var(--err); }
+.rlist li.bad em { color: var(--err); }
+.rlist li.ok { color: var(--ink-3); }
+.rinfo { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .82rem; }
+.rinfo dt { color: var(--ink-3); }
+.rinfo dd { margin: 0; }
+.app[data-step=review] .right > .tabs, .app[data-step=review] #insp { display: none; }
