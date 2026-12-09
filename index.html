@@ -10070,7 +10070,7 @@ function openCanvasSize() {
 }
 new ResizeObserver(fitStage).observe($('#stageWrap')); window.addEventListener('resize', fitStage);
 /* ---- 화면 나누기: 왼쪽·오른쪽 창 너비와 아래 타임라인 높이를 끌어서 조절하고 접는다 (설정에 기억) ---- */
-function layOf() { return Object.assign({ lw: 0, rw: 0, tlh: 0, hideL: false, hideR: false, hideStrip: false, hideTl: false }, S.layout || {}); }
+function layOf() { return Object.assign({ lw: 0, rw: 0, tlh: 0, hideL: false, hideR: false, hideStrip: false, hideTl: true }, S.layout || {}); }
 function applyLayout() {
   const L = layOf(), app = $('.app'); if (!app) return;
   const st = app.style, set = (k, v) => (v ? st.setProperty(k, v) : st.removeProperty(k));
