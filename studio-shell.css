@@ -215,3 +215,9 @@ body.dash-on { overflow: hidden; }
 #setTabs button[aria-selected=true] { border-bottom-color: var(--accent); color: var(--navy); font-weight: 600; }
 #dlgSet[data-tab=basic] [data-lv=adv], #dlgSet[data-tab=adv] [data-lv=basic] { display: none !important; }
 #setKeyHint .b { margin-left: 6px; }
+
+/* 화면 크게: 양옆 창·안내·점검표를 숨기고 미리보기에 높이와 너비를 몰아 준다 */
+body.focus .app { --lwE: 0px !important; --rwE: 0px !important; }
+body.focus .app > .left, body.focus .app > .right, body.focus .split.v, body.focus #stepGuide, body.focus #reviewPanel { display: none !important; }
+#focusBtn { flex: none; margin-left: 8px; white-space: nowrap; }
+@media (max-width: 720px) { #focusBtn { display: none; } }

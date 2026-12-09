@@ -389,8 +389,13 @@ function buildStepBar() {
   const bar = document.createElement('nav'); bar.id = 'stepBar'; bar.setAttribute('aria-label', '제작 단계');
   bar.innerHTML = '<ol id="stepList"></ol><div id="stepLevel" role="group" aria-label="화면 모드">'
     + '<button type="button" data-lv="easy" aria-pressed="true" title="단계마다 필요한 창과 탭만 보이고 안내를 자세히 보여 줍니다">초보자</button>'
-    + '<button type="button" data-lv="pro" aria-pressed="false" title="모든 창과 탭을 한 화면에 보여 주고 안내는 한 줄로 줄입니다. 단계 막대는 바로가기로 씁니다">전문가</button></div>';
+    + '<button type="button" data-lv="pro" aria-pressed="false" title="모든 창과 탭을 한 화면에 보여 주고 안내는 한 줄로 줄입니다. 단계 막대는 바로가기로 씁니다">전문가</button></div>'
+    + '<button type="button" id="focusBtn" class="b ghost sm" aria-pressed="false" title="양옆 창과 안내를 숨기고 미리보기를 크게 봅니다 (다시 누르면 원래대로)">⛶ 화면 크게</button>';
   document.querySelector('header.bar').after(bar);
+  const setFocus = on => { document.body.classList.toggle('focus', on); const f = $('#focusBtn', bar); f.setAttribute('aria-pressed', String(on)); f.textContent = on ? '⛶ 원래대로' : '⛶ 화면 크게'; try { localStorage.setItem('mms-focus', on ? '1' : ''); } catch (e) {} requestAnimationFrame(() => { fitStage(); requestDraw(); }); };
+  $('#focusBtn', bar).onclick = () => setFocus(!document.body.classList.contains('focus'));
+  try { if (localStorage.getItem('mms-focus')) setFocus(true); } catch (e) {}
+  const st = document.querySelector('.stage-tools'), mon = document.getElementById('monitor'); if (st && mon) st.appendChild(mon); // 도구 줄과 미리듣기 줄을 한 줄로
   bar.addEventListener('click', e => {
     const b = e.target.closest('#stepList button[data-step]'); if (b) return setStep(b.dataset.step);
     const lv = e.target.closest('#stepLevel button');
@@ -478,10 +483,11 @@ function guideBody(k) {
     acts: `<button type="button" class="db primary" data-g="exportVideo">영상 내보내기 (MP4)</button><button type="button" class="db" data-g="playAll">▶ 전체 재생</button><button type="button" class="db" data-g="cutExport">컷 이미지 · PSD · 클립</button><button type="button" class="db" data-g="print">인쇄용 페이지</button><button type="button" class="db" data-g="backup">백업 파일</button>`,
   };
 }
+function guideFolded(k) { return guidePrefs[k] === undefined ? innerHeight < 900 : !!guidePrefs[k]; } // 화면이 낮으면 안내는 처음부터 접어 둔다
 function renderGuide() {
   const el = document.getElementById('stepGuide'); if (!el) return;
   const show = view === 'make'; el.hidden = !show; if (!show) return;
-  const k = shellPrefs.step, s = stepOf(k), i = STEPS.indexOf(s), b = guideBody(k), folded = !!guidePrefs[k];
+  const k = shellPrefs.step, s = stepOf(k), i = STEPS.indexOf(s), b = guideBody(k), folded = guideFolded(k);
   const focused = el.contains(document.activeElement) && document.activeElement.id === 'gAddN' ? document.activeElement.value : null;
   el.className = 'sguide' + (folded ? ' folded' : '') + (isPro() ? ' pro' : '');
   el.innerHTML = `<div class="gh"><b>${i + 1}. ${s.n}</b><span class="gstat">${esc(b.status)}</span>
@@ -494,7 +500,7 @@ function guideAct(a, btn) {
   const p = selPanel();
   const act = {
     next: () => setStep(STEPS[STEPS.findIndex(s => s.k === shellPrefs.step) + 1].k),
-    fold: () => { guidePrefs[shellPrefs.step] = !guidePrefs[shellPrefs.step]; try { localStorage.setItem('mms-guide', JSON.stringify(guidePrefs)); } catch (e) {} renderGuide(); fitStage(); requestDraw(); },
+    fold: () => { guidePrefs[shellPrefs.step] = !guideFolded(shellPrefs.step); try { localStorage.setItem('mms-guide', JSON.stringify(guidePrefs)); } catch (e) {} renderGuide(); fitStage(); requestDraw(); },
     addChar: () => $('#addChar').click(),
     styleUp: () => $('#styleUp').click(),
     size: () => openCanvasSize(),
