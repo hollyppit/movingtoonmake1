@@ -84,10 +84,13 @@ const objURL = (c, key, mid = '') => c.url + '/storage/v1/object/' + mid + c.buc
 const userDir = who => (who && who.uid ? who.uid + '/' : '');
 const UUID_DIR = /^studio\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 function newKey(ext, who) { return KEY_PREFIX + userDir(who) + Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8) + '.' + ext; }
+// DB를 옮기기 전 내 폴더 경로를 새 폴더로 바꾼다 (UID_ALIAS, 본인에게만). 글 하나든 프로젝트 JSON 전체든 쓸 수 있다
+const aliasPath = (text, who) => {
+  const [was, now] = String(who?.alias || '').split(':');
+  return was && now && who.uid === now ? text.split(KEY_PREFIX + was + '/').join(KEY_PREFIX + now + '/') : text;
+};
 const safeKey = (k, who) => {
-  k = String(k || '');
-  const [was, now] = String(who?.alias || '').split(':'); // DB 이전 전 내 폴더 → 새 내 폴더 (본인에게만)
-  if (was && now && who.uid === now) k = k.replace(KEY_PREFIX + was + '/', KEY_PREFIX + now + '/');
+  k = aliasPath(String(k || ''), who);
   if (!k.startsWith(KEY_PREFIX) || k.includes('..')) throw Object.assign(new Error('잘못된 파일 키'), { status: 400 });
   if (UUID_DIR.test(k) && !(who && who.uid && k.startsWith(KEY_PREFIX + userDir(who)))) throw Object.assign(new Error('이 파일에 접근할 수 없습니다'), { status: 403 }); // 남의 폴더 차단
   return k;
@@ -421,7 +424,7 @@ export async function handleProjects(req, env) {
         const ex = await db(env, 'projects?id=eq.' + q(pid) + '&select=id,owner');
         if (ex?.[0] && (ex[0].owner || null) !== (who.uid || null)) return json({ error: '이 프로젝트에 접근할 수 없습니다' }, 403);
       }
-      const row = { id: pid, owner: who.uid || null, title: String(b.title || '새 무빙툰').slice(0, 200), data: b.data || {}, updated_at: new Date().toISOString() };
+      const row = { id: pid, owner: who.uid || null, title: String(b.title || '새 무빙툰').slice(0, 200), data: JSON.parse(aliasPath(JSON.stringify(b.data || {}), who)), updated_at: new Date().toISOString() };
       if (b.thumb) row.thumb = String(b.thumb).slice(0, 80000);
       await db(env, 'projects?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) });
       return json({ id: pid });
