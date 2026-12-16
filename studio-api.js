@@ -37,6 +37,8 @@ const KEY_PREFIX = 'studio/';
 const NO_TEXT = 'Strictly no text of any kind: no letters, no speech balloons, no captions, no sound-effect lettering, no watermark.';
 
 /* ---------- 공통 ---------- */
+// Google 로그인이 설정된 곳에서는 '누구나 사용'을 켜지 않는다 (OPEN_ACCESS 가 남아 있어도 무시)
+const openAccess = env => String(env[ENV.open] || '').toLowerCase() === 'true' && !(env[ENV.sbUrl] && env[ENV.sbAnon]);
 const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 async function readObject(req) {
   let value;
@@ -47,7 +49,7 @@ async function readObject(req) {
   }
   return value;
 }
-/* 인증: ① Supabase Google 로그인 토큰 (Google 계정만) → 사용자별 ② OPEN_ACCESS=true → 누구나 ③ 관리자 비밀번호. 실패하면 null.
+/* 인증: ① Supabase Google 로그인 토큰 (Google 계정만) → 사용자별 ② OPEN_ACCESS=true 이고 Google 로그인 설정이 없을 때 → 누구나 ③ 관리자 비밀번호. 실패하면 null.
    돌려주는 who = { uid, email } (uid 가 null 이면 공용 영역) */
 const tokCache = new Map();
 async function authUser(req, env) {
@@ -70,7 +72,7 @@ async function authUser(req, env) {
       }
     } catch (e) { /* 아래 다른 방식으로 계속 */ }
   }
-  if (String(env[ENV.open] || '').toLowerCase() === 'true') return { uid: null, email: '' };
+  if (openAccess(env)) return { uid: null, email: '' };
   const want = env[ENV.pw];
   if (want && got === want) return { uid: null, email: '', admin: true };
   return null;
@@ -468,7 +470,7 @@ export async function handleUsage(req, env) {
 /* ---------- 브라우저용 공개 설정 (Google 로그인에 쓰는 URL·anon 키: 둘 다 공개 값) ---------- */
 export async function handleConfig(req, env) {
   const url = env[ENV.sbUrl] || '', anon = env[ENV.sbAnon] || '';
-  return json({ google: !!(url && anon), url, anon, open: String(env[ENV.open] || '').toLowerCase() === 'true' });
+  return json({ google: !!(url && anon), url, anon, open: openAccess(env) });
 }
 
 /* ---------- 글 다듬기: 맞춤법만(spell) / 문장 다듬기(polish) — Claude ---------- */
