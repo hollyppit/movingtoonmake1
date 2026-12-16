@@ -72,15 +72,16 @@ async function files(db, prefix = '') {
   }
 }
 
-// 1) 사용자 번호 짝짓기 (같은 이메일)
+// 1) 사용자 번호 짝짓기 (같은 이메일 — 새 DB 쪽은 이메일이 확인된 Google 계정만. 남이 같은 주소로 만든 미확인 계정에 작품이 넘어가지 않게)
 const [oldUsers, newUsers] = await Promise.all([users(OLD), users(NEW)]);
-const byMail = new Map(newUsers.map(u => [String(u.email || '').toLowerCase(), u.id]));
+const trusted = u => u.email && u.email_confirmed_at && ((u.identities || []).some(i => i.provider === 'google') || (u.app_metadata?.providers || []).includes('google'));
+const byMail = new Map(newUsers.filter(trusted).map(u => [String(u.email || '').toLowerCase(), u.id]));
 const uidMap = new Map();
 const oldProjects = await rows(OLD, OLD.projects, 'select=*&order=id');
 for (const u of oldUsers) {
   const id = byMail.get(String(u.email || '').toLowerCase());
   if (id) uidMap.set(u.id, id);
-  else if (oldProjects.some(p => p.owner === u.id)) throw new Error('새 DB에 같은 이메일 계정이 없는 사용자의 작품이 있습니다. 새 DB 쪽 사이트에 그 계정으로 한 번 로그인한 뒤 다시 실행해 주세요.');
+  else if (oldProjects.some(p => p.owner === u.id)) throw new Error('새 DB에 같은 이메일의 확인된 Google 계정이 없는 사용자의 작품이 있습니다. 새 DB 쪽 사이트에 그 계정으로 한 번 로그인한 뒤 다시 실행해 주세요.');
 }
 const remap = s => [...uidMap].reduce((t, [a, b]) => t.split(a).join(b), s);
 
