@@ -18,7 +18,7 @@ OLD_SERVICE_KEY=movingtoon 의 service_role 키
 NEW_SERVICE_KEY=mantrahome1 의 service_role 키
 ```
 
-키 위치: Supabase → 해당 프로젝트 → Project Settings → API Keys → Legacy API Keys → `service_role`.
+키 위치: Supabase → 해당 프로젝트 → Project Settings → API Keys. Cloudflare 에는 새 방식 키(Publishable → `SUPABASE_ANON_KEY`, Secret → `SUPABASE_SERVICE_ROLE_KEY`)를 넣습니다. 옛 방식 키는 2027년 초에 폐기됩니다.
 
 키 두 개 대신 `SUPABASE_ACCESS_TOKEN`(계정 액세스 토큰)이 환경변수나 `migrate.env` 에 있으면 스크립트가 키를 알아서 가져옵니다.
 
@@ -49,11 +49,11 @@ Cloudflare → Pages → movingtoonmake1 → Settings → Variables and Secrets:
 | 이름 | 값 |
 |---|---|
 | `SUPABASE_URL` | `https://cxuhyaouqtnnebijuxcp.supabase.co` |
-| `SUPABASE_ANON_KEY` | mantrahome1 의 anon 키 |
-| `SUPABASE_SERVICE_ROLE_KEY` | mantrahome1 의 service_role 키 |
+| `SUPABASE_ANON_KEY` | mantrahome1 의 Publishable 키 |
+| `SUPABASE_SERVICE_ROLE_KEY` | mantrahome1 의 Secret 키 |
 | `SUPABASE_TABLE_PREFIX` | `movingtoon_` |
 | `UID_ALIAS` | 3번에서 나온 값 |
-| `ALLOWED_EMAILS` | 내 Google 이메일 (꼭 넣기: 홈페이지 가입자가 유료 AI 기능을 쓰지 못하게) |
+| `ALLOWED_EMAILS` | 비워 두면 Google 계정은 누구나 사용 (AI 비용은 내 키로 나감). 특정 사람만 쓰게 하려면 이메일을 쉼표로 적기 |
 
 저장한 뒤 **Deployments → Retry deployment** 로 다시 배포해야 적용됩니다.
 

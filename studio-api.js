@@ -47,7 +47,7 @@ async function readObject(req) {
   }
   return value;
 }
-/* 인증: ① Supabase(Google) 로그인 토큰 → 사용자별 ② OPEN_ACCESS=true → 누구나 ③ 관리자 비밀번호. 실패하면 null.
+/* 인증: ① Supabase Google 로그인 토큰 (Google 계정만) → 사용자별 ② OPEN_ACCESS=true → 누구나 ③ 관리자 비밀번호. 실패하면 null.
    돌려주는 who = { uid, email } (uid 가 null 이면 공용 영역) */
 const tokCache = new Map();
 async function authUser(req, env) {
@@ -60,7 +60,8 @@ async function authUser(req, env) {
       const r = await fetch(base + '/auth/v1/user', { headers: { apikey: anon, Authorization: 'Bearer ' + got } });
       if (r.ok) {
         const u = await r.json(), email = String(u.email || '').toLowerCase(), list = String(env[ENV.allow] || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
-        if (!list.length || list.includes(email)) {
+        const google = (u.app_metadata?.providers || []).includes('google') || (u.identities || []).some(i => i.provider === 'google'); // 같은 DB를 쓰는 다른 앱의 이메일 가입 계정은 받지 않는다
+        if (google && (!list.length || list.includes(email))) {
           const who = { uid: u.id, email, alias: env[ENV.uidAlias] };
           if (tokCache.size > 300) tokCache.clear();
           tokCache.set(got, { who, exp: Date.now() + 60000 });
