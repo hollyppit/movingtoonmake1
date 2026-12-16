@@ -19,6 +19,8 @@ const ENV = {
   sbUrl: 'SUPABASE_URL',                   // https://xxxx.supabase.co
   sbKey: 'SUPABASE_SERVICE_ROLE_KEY',      // service_role 키 (서버 전용 비밀)
   sbBucket: 'SUPABASE_BUCKET',             // 선택. 기본 studio (비공개 버킷)
+  sbPrefix: 'SUPABASE_TABLE_PREFIX',       // 선택. 테이블 이름 앞에 붙일 말 (예: movingtoon_) — 다른 앱과 DB를 같이 쓸 때
+  uidAlias: 'UID_ALIAS',                   // 선택. 'DB를 옮기기 전 사용자id:새 사용자id' — 브라우저에 남은 옛 파일 경로를 새 폴더로 연결
   openai: 'OPENAI_API_KEY',
   gemini: 'GEMINI_API_KEY',
   eleven: 'ELEVENLABS_API_KEY',     // 일레븐랩스 음성
@@ -59,7 +61,7 @@ async function authUser(req, env) {
       if (r.ok) {
         const u = await r.json(), email = String(u.email || '').toLowerCase(), list = String(env[ENV.allow] || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
         if (!list.length || list.includes(email)) {
-          const who = { uid: u.id, email };
+          const who = { uid: u.id, email, alias: env[ENV.uidAlias] };
           if (tokCache.size > 300) tokCache.clear();
           tokCache.set(got, { who, exp: Date.now() + 60000 });
           return who;
@@ -82,7 +84,10 @@ const userDir = who => (who && who.uid ? who.uid + '/' : '');
 const UUID_DIR = /^studio\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 function newKey(ext, who) { return KEY_PREFIX + userDir(who) + Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8) + '.' + ext; }
 const safeKey = (k, who) => {
-  k = String(k || ''); if (!k.startsWith(KEY_PREFIX) || k.includes('..')) throw Object.assign(new Error('잘못된 파일 키'), { status: 400 });
+  k = String(k || '');
+  const [was, now] = String(who?.alias || '').split(':'); // DB 이전 전 내 폴더 → 새 내 폴더 (본인에게만)
+  if (was && now && who.uid === now) k = k.replace(KEY_PREFIX + was + '/', KEY_PREFIX + now + '/');
+  if (!k.startsWith(KEY_PREFIX) || k.includes('..')) throw Object.assign(new Error('잘못된 파일 키'), { status: 400 });
   if (UUID_DIR.test(k) && !(who && who.uid && k.startsWith(KEY_PREFIX + userDir(who)))) throw Object.assign(new Error('이 파일에 접근할 수 없습니다'), { status: 403 }); // 남의 폴더 차단
   return k;
 };
@@ -107,7 +112,7 @@ async function r2Get(env, key, who) {
 }
 async function db(env, path, opt = {}) {
   const c = sb(env);
-  const r = await fetch(c.url + '/rest/v1/' + path, { ...opt, headers: { ...c.h, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+  const r = await fetch(c.url + '/rest/v1/' + (env[ENV.sbPrefix] || '') + path, { ...opt, headers: { ...c.h, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
   const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { /* 본문 없음 */ }
   if (!r.ok) throw new Error('DB 오류: ' + (j?.message || t || r.status));
   return j;

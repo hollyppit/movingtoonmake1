@@ -1650,7 +1650,10 @@ async function cloudSave(manual) {
   cloudBusy = true; cloudDirty = false; setCloudSt('저장 중…');
   let ok = false;
   try {
-    if (P.cloudId && (P.cloudOwner || null) !== curUid()) P.cloudId = undefined; // 다른 사용자(또는 공용)의 프로젝트였다면 내 계정에 새로 저장
+    if (P.cloudId && (P.cloudOwner || null) !== curUid()) { // 소유자 번호가 달라도 서버에 내 프로젝트로 있으면 그대로 쓴다 (DB 이전 등)
+      const mine = await srv('/api/projects?id=' + encodeURIComponent(P.cloudId)).then(() => true, e => { if (/프로젝트 없음/.test(e.message)) return false; throw e; });
+      if (mine) P.cloudOwner = curUid(); else P.cloudId = undefined; // 다른 사용자(또는 공용)의 프로젝트였다면 내 계정에 새로 저장
+    }
     for (const id of referencedIds()) {
       const a = assets.get(id); if (a && !P.keys[id]) await ensureKey(id, a.blob);
     }
